@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,13 +42,17 @@ import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -52,6 +62,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,14 +85,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
+import com.example.R
 import com.example.telegram.TelegramAuthState
 import com.example.telegram.TelegramConfigProvider
 import com.example.ui.MainViewModel
@@ -96,6 +113,7 @@ import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.TelegramBlue
+import kotlinx.coroutines.delay
 
 private data class CountryDialOption(
     val flag: String,
@@ -161,20 +179,29 @@ fun TelegramPhoneLoginFlow(
     bottomContentPadding: androidx.compose.ui.unit.Dp = 24.dp,
     onNavigateBack: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val authState by viewModel.telegramAuthState.collectAsStateWithLifecycle()
     val lastError by viewModel.telegramLastError.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     var showPhoneStep by rememberSaveable { mutableStateOf(false) }
     var editingPhoneFromCode by rememberSaveable { mutableStateOf(false) }
+    var aboutAppExpanded by rememberSaveable { mutableStateOf(false) }
     var selectedCountryIndex by rememberSaveable { mutableStateOf(0) }
     var countryDropdownOpen by remember { mutableStateOf(false) }
     var phoneInput by rememberSaveable { mutableStateOf("") }
     var codeInput by rememberSaveable { mutableStateOf("") }
     var passwordInput by rememberSaveable { mutableStateOf("") }
+    var lastAutoSubmittedCode by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.ensureTelegramInitialized()
+    }
+
+    LaunchedEffect(showPhoneStep) {
+        if (showPhoneStep) {
+            viewModel.ensureTelegramInitialized()
+        }
     }
 
     LaunchedEffect(authState) {
@@ -278,7 +305,7 @@ fun TelegramPhoneLoginFlow(
 
                         Spacer(Modifier.height(6.dp))
 
-                        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             OnboardingFeatureRow(
                                 icon = Icons.Outlined.Lock,
                                 title = "Private",
@@ -295,9 +322,97 @@ fun TelegramPhoneLoginFlow(
                                 subtitle = "Uses the storage Telegram gives you"
                             )
                         }
+
+                        // Welcome About App Card
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("welcome_about_app_card")
+                                        .clickable { aboutAppExpanded = !aboutAppExpanded }
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Color.White,
+                                            shadowElevation = 1.dp,
+                                            modifier = Modifier.size(42.dp)
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_app_logo),
+                                                contentDescription = "Backups Masters Logo",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(2.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "About Backups Masters",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "v${BuildConfig.VERSION_NAME} · Developed by HAKIM404BD",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (aboutAppExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = if (aboutAppExpanded) "Hide app details" else "Show app details",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Text(
+                                        text = "Turn your own Telegram Private Channel or Saved Messages into a personal cloud backup drive with zero third-party servers.",
+                                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                AnimatedVisibility(visible = aboutAppExpanded) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                                            .testTag("welcome_about_app_details"),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+                                        AboutBulletRow(
+                                            title = "Direct Telegram MTProto (TDLib)",
+                                            detail = "Official user-session encryption with no external backend or bot middleman."
+                                        )
+                                        AboutBulletRow(
+                                            title = "AES-256-GCM Private Vault",
+                                            detail = "Hardware-backed Keystore encryption, PIN + Biometric lock, and Recovery Key."
+                                        )
+                                        AboutBulletRow(
+                                            title = "Auto Backup & Root Support",
+                                            detail = "Scheduled folder sync, SHA-256 deduplication, and APatch / Magisk / KernelSU Root Backup."
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(22.dp))
 
                     Surface(
                         onClick = { showPhoneStep = true },
@@ -354,12 +469,31 @@ fun TelegramPhoneLoginFlow(
                     (editingPhoneFromCode && authState is TelegramAuthState.WaitingForCode)
                 val canSubmitPhone = isTdLibReadyForPhone && !isBusy && cleanedDigits.length >= 6
 
+                var showSlowInitRetry by remember(authState) { mutableStateOf(false) }
+                LaunchedEffect(isTdLibInitializing) {
+                    if (isTdLibInitializing) {
+                        delay(5_000L)
+                        showSlowInitRetry = true
+                    } else {
+                        showSlowInitRetry = false
+                    }
+                }
+
+                val triggerSendCode = {
+                    if (canSubmitPhone) {
+                        editingPhoneFromCode = false
+                        val fullNumber = formatFullPhoneNumber(selectedCountry.dialCode, phoneInput)
+                        viewModel.submitPhone(fullNumber)
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .imePadding()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 24.dp)
-                        .padding(top = 12.dp, bottom = bottomContentPadding + 20.dp),
+                        .padding(top = 8.dp, bottom = bottomContentPadding + 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
@@ -386,13 +520,13 @@ fun TelegramPhoneLoginFlow(
                         }
                     }
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(8.dp))
 
                     // Centered soft icy-slate rounded-square cloud badge
                     Box(
                         modifier = Modifier
-                            .size(76.dp)
-                            .clip(RoundedCornerShape(22.dp))
+                            .size(68.dp)
+                            .clip(RoundedCornerShape(20.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                         contentAlignment = Alignment.Center
                     ) {
@@ -400,33 +534,33 @@ fun TelegramPhoneLoginFlow(
                             imageVector = Icons.Outlined.CloudQueue,
                             contentDescription = "Telegram Cloud Storage",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(30.dp)
                         )
                     }
 
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(14.dp))
 
                     Text(
                         text = "Connect Telegram",
                         style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = 24.sp,
+                            fontSize = 23.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
 
                     Text(
-                        text = "Sign in to your own Telegram account. Backups Masters uses your private channel or Saved Messages as private cloud storage — your files stay in your account.",
-                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                        text = "Sign in to your Telegram account. Your files stay private inside your own channel or Saved Messages.",
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp)
                     )
 
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(20.dp))
 
                     // Country Code Pill + Phone Number Outlined Field
                     Row(
@@ -437,14 +571,15 @@ fun TelegramPhoneLoginFlow(
                         Box {
                             Surface(
                                 onClick = { countryDropdownOpen = true },
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
-                                    .height(58.dp)
+                                    .height(56.dp)
                                     .testTag("telegram_country_code_pill")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -488,9 +623,15 @@ fun TelegramPhoneLoginFlow(
                             },
                             label = { Text("Phone number") },
                             placeholder = { Text("Your number") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Phone,
+                                imeAction = ImeAction.Send
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onSend = { triggerSendCode() }
+                            ),
                             singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = MaterialTheme.colorScheme.onBackground,
                                 unfocusedBorderColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
@@ -503,16 +644,16 @@ fun TelegramPhoneLoginFlow(
                         )
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(10.dp))
 
                     Text(
-                        text = "Type your number the normal way — no need to add ${selectedCountry.dialCode}.\nTelegram will send you a login code.",
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                        text = "Enter your number (no need to add ${selectedCountry.dialCode}). Telegram will send a login code.",
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(10.dp))
 
                     // Live TDLib Readiness Pill
                     when {
@@ -532,6 +673,14 @@ fun TelegramPhoneLoginFlow(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (showSlowInitRetry) {
+                                    TextButton(
+                                        onClick = { viewModel.reconnectTelegram() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text("Retry", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
                             }
                         }
                         isTdLibReadyForPhone -> {
@@ -555,37 +704,28 @@ fun TelegramPhoneLoginFlow(
                         }
                     }
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(14.dp))
 
                     Button(
-                        onClick = {
-                            editingPhoneFromCode = false
-                            val trimmed = phoneInput.trim().replace(" ", "").replace("-", "")
-                            val fullNumber = if (trimmed.startsWith("+")) {
-                                trimmed
-                            } else {
-                                "${selectedCountry.dialCode}${trimmed.trimStart('0')}"
-                            }
-                            viewModel.submitPhone(fullNumber)
-                        },
+                        onClick = triggerSendCode,
                         enabled = canSubmitPhone,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            disabledContainerColor = Color(0xFFCFD6DF),
+                            disabledContentColor = Color(0xFF5A6472)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .height(54.dp)
                             .testTag("telegram_send_code_button")
                     ) {
                         if (isBusy || isTdLibInitializing) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
-                                color = if (canSubmitPhone) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (canSubmitPhone) MaterialTheme.colorScheme.onPrimary else Color(0xFF5A6472)
                             )
                             Spacer(Modifier.width(10.dp))
                         }
@@ -599,7 +739,7 @@ fun TelegramPhoneLoginFlow(
                         )
                     }
 
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(16.dp))
 
                     // Honest runtime status diagnostics (never fakes success)
                     when (val state = authState) {
@@ -692,14 +832,41 @@ fun TelegramPhoneLoginFlow(
             }
 
             3 -> {
-                // Step 3: Verification Code Entry ("Enter the code" matching reference OTP screenshot)
+                // Step 3: Verification Code Entry ("Enter the code" with full OTP paste & auto-enter)
                 val waitCode = authState as? TelegramAuthState.WaitingForCode
+                val expectedCodeLength = (waitCode?.codeLength ?: 5).coerceIn(4, 8)
+
+                // Automatically submit as soon as a full OTP is typed or pasted (guarded against retry loops)
+                LaunchedEffect(codeInput, isBusy, expectedCodeLength) {
+                    if (!isBusy && codeInput.length == expectedCodeLength && codeInput != lastAutoSubmittedCode) {
+                        lastAutoSubmittedCode = codeInput
+                        viewModel.submitCode(codeInput)
+                    }
+                }
+
+                val applyRawOtpInput: (String) -> Unit = { raw ->
+                    val extracted = extractOtpDigits(raw, expectedCodeLength)
+                    codeInput = extracted
+                    if (extracted.length < expectedCodeLength) {
+                        lastAutoSubmittedCode = null
+                    }
+                    if (lastError != null) viewModel.clearTelegramError()
+                }
+
+                val triggerVerifyCode = {
+                    if (!isBusy && codeInput.length >= 4) {
+                        lastAutoSubmittedCode = codeInput
+                        viewModel.submitCode(codeInput)
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .imePadding()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 24.dp)
-                        .padding(top = 12.dp, bottom = bottomContentPadding + 20.dp),
+                        .padding(top = 8.dp, bottom = bottomContentPadding + 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
@@ -707,6 +874,8 @@ fun TelegramPhoneLoginFlow(
                             onClick = {
                                 editingPhoneFromCode = true
                                 showPhoneStep = true
+                                codeInput = ""
+                                lastAutoSubmittedCode = null
                                 viewModel.clearTelegramError()
                             },
                             modifier = Modifier
@@ -721,12 +890,12 @@ fun TelegramPhoneLoginFlow(
                         }
                     }
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(10.dp))
 
                     // Centered soft icy-slate rounded-square with outlined chat bubble icon
                     Box(
                         modifier = Modifier
-                            .size(76.dp)
+                            .size(72.dp)
                             .clip(RoundedCornerShape(22.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                         contentAlignment = Alignment.Center
@@ -735,11 +904,11 @@ fun TelegramPhoneLoginFlow(
                             imageVector = Icons.Outlined.ChatBubbleOutline,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(30.dp)
                         )
                     }
 
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(18.dp))
 
                     Text(
                         text = "Enter the code",
@@ -750,10 +919,10 @@ fun TelegramPhoneLoginFlow(
                         color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = if (waitCode?.deliveryDescription == "SMS") {
-                            "Telegram sent a ${waitCode.codeLength}-digit code via SMS to ${waitCode.phoneNumber}."
+                            "Telegram sent a ${expectedCodeLength}-digit code via SMS to ${waitCode.phoneNumber}. Paste or enter it to sign in automatically."
                         } else {
                             "Telegram sent the code to your Telegram app — check your other signed-in devices, not your SMS inbox."
                         },
@@ -766,18 +935,47 @@ fun TelegramPhoneLoginFlow(
                         modifier = Modifier.padding(horizontal = 6.dp)
                     )
 
-                    Spacer(Modifier.height(26.dp))
+                    Spacer(Modifier.height(22.dp))
 
                     OutlinedTextField(
                         value = codeInput,
-                        onValueChange = {
-                            if (it.length <= 8 && it.all(Char::isDigit)) {
-                                codeInput = it
-                                if (lastError != null) viewModel.clearTelegramError()
+                        onValueChange = applyRawOtpInput,
+                        label = { Text("Login code") },
+                        placeholder = { Text("Paste $expectedCodeLength-digit code") },
+                        trailingIcon = {
+                            TextButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    val clipText = clipboard?.primaryClip
+                                        ?.takeIf { it.itemCount > 0 }
+                                        ?.getItemAt(0)
+                                        ?.coerceToText(context)
+                                        ?.toString()
+                                        .orEmpty()
+                                    if (clipText.isNotBlank()) {
+                                        applyRawOtpInput(clipText)
+                                    } else {
+                                        viewModel.postMessage("Clipboard is empty. Copy the code from Telegram first.")
+                                    }
+                                },
+                                modifier = Modifier.testTag("telegram_paste_code_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ContentPaste,
+                                    contentDescription = "Paste code",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Paste", style = MaterialTheme.typography.labelLarge)
                             }
                         },
-                        label = { Text("Login code") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { triggerVerifyCode() }
+                        ),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -791,17 +989,17 @@ fun TelegramPhoneLoginFlow(
                             .testTag("telegram_code_input")
                     )
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(16.dp))
 
                     Button(
-                        onClick = { viewModel.submitCode(codeInput) },
+                        onClick = triggerVerifyCode,
                         enabled = !isBusy && codeInput.length >= 4,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             disabledContainerColor = Color(0xFFCFD6DF),
-                            disabledContentColor = Color(0xFF8B94A0)
+                            disabledContentColor = Color(0xFF5A6472)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -825,7 +1023,10 @@ fun TelegramPhoneLoginFlow(
                     Spacer(Modifier.height(10.dp))
 
                     TextButton(
-                        onClick = { viewModel.resendCode() },
+                        onClick = {
+                            lastAutoSubmittedCode = null
+                            viewModel.resendCode()
+                        },
                         enabled = !isBusy,
                         modifier = Modifier.testTag("telegram_resend_code_button")
                     ) {
@@ -851,17 +1052,23 @@ fun TelegramPhoneLoginFlow(
             else -> {
                 // Step 4: Two-Step Verification Password
                 val waitPass = authState as? TelegramAuthState.WaitingForPassword
+                val triggerUnlock = {
+                    if (!isBusy && passwordInput.isNotEmpty()) {
+                        viewModel.submitPassword(passwordInput)
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .imePadding()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 24.dp)
-                        .padding(top = 36.dp, bottom = bottomContentPadding + 20.dp),
+                        .padding(top = 28.dp, bottom = bottomContentPadding + 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(76.dp)
+                            .size(72.dp)
                             .clip(RoundedCornerShape(22.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                         contentAlignment = Alignment.Center
@@ -870,11 +1077,11 @@ fun TelegramPhoneLoginFlow(
                             imageVector = Icons.Outlined.Lock,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(30.dp)
                         )
                     }
 
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(18.dp))
 
                     Text(
                         text = "Two-step password",
@@ -888,7 +1095,7 @@ fun TelegramPhoneLoginFlow(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = if (!waitPass?.passwordHint.isNullOrBlank()) {
-                            "Your account is protected by a cloud password. Hint: ${waitPass?.passwordHint}"
+                            "Your account is protected by a cloud password. Hint: ${waitPass.passwordHint}"
                         } else {
                             "Enter your Telegram two-step verification password to finish signing in."
                         },
@@ -897,7 +1104,7 @@ fun TelegramPhoneLoginFlow(
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(22.dp))
 
                     OutlinedTextField(
                         value = passwordInput,
@@ -907,6 +1114,13 @@ fun TelegramPhoneLoginFlow(
                         },
                         label = { Text("Cloud password") },
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { triggerUnlock() }
+                        ),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -920,17 +1134,17 @@ fun TelegramPhoneLoginFlow(
                             .testTag("telegram_password_input")
                     )
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(16.dp))
 
                     Button(
-                        onClick = { viewModel.submitPassword(passwordInput) },
+                        onClick = triggerUnlock,
                         enabled = !isBusy && passwordInput.isNotEmpty(),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             disabledContainerColor = Color(0xFFCFD6DF),
-                            disabledContentColor = Color(0xFF8B94A0)
+                            disabledContentColor = Color(0xFF5A6472)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -963,6 +1177,53 @@ fun TelegramPhoneLoginFlow(
                 }
             }
         }
+    }
+}
+
+internal fun formatFullPhoneNumber(dialCode: String, rawPhone: String): String {
+    val cleaned = rawPhone.trim().replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
+    if (cleaned.startsWith("+")) return cleaned
+    val dialDigits = dialCode.removePrefix("+")
+    val withoutLeadingZeros = cleaned.trimStart('0')
+    return if (dialDigits.isNotEmpty() && withoutLeadingZeros.startsWith(dialDigits) &&
+        withoutLeadingZeros.length >= dialDigits.length + 7
+    ) {
+        "+$withoutLeadingZeros"
+    } else {
+        "$dialCode$withoutLeadingZeros"
+    }
+}
+
+internal fun extractOtpDigits(raw: String, expectedLength: Int): String {
+    val maxLen = expectedLength.coerceIn(4, 8)
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    // If user pasted a full Telegram message (e.g. "Login code: 54321. Do not give this code..."),
+    // prefer an exact standalone digit sequence matching expectedLength.
+    if (trimmed.any { !it.isDigit() && !it.isWhitespace() && it != '-' }) {
+        val exactMatch = Regex("\\b\\d{$maxLen}\\b").find(trimmed)?.value
+        if (exactMatch != null) return exactMatch
+    }
+    return trimmed.filter { it.isDigit() }.take(maxLen)
+}
+
+@Composable
+private fun AboutBulletRow(
+    title: String,
+    detail: String
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = "• $title",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 10.dp)
+        )
     }
 }
 

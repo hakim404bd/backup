@@ -192,7 +192,16 @@ class BackupsMastersRobolectricTest {
     }
 
     @Test
-    fun `TelegramPhoneLoginFlow disables Send Code until TDLib is initialized then completes Phone OTP and 2FA`() {
+    fun `phone formatting avoids duplicate country code and OTP extractor parses full pasted messages`() {
+        assertEquals("+8801712345678", com.example.ui.screens.formatFullPhoneNumber("+880", "01712345678"))
+        assertEquals("+8801712345678", com.example.ui.screens.formatFullPhoneNumber("+880", "8801712345678"))
+        assertEquals("+8801712345678", com.example.ui.screens.formatFullPhoneNumber("+880", "+880 1712-345678"))
+        assertEquals("54321", com.example.ui.screens.extractOtpDigits("Login code: 54321. Do not give this code to anyone.", 5))
+        assertEquals("54321", com.example.ui.screens.extractOtpDigits("54-321", 5))
+    }
+
+    @Test
+    fun `TelegramPhoneLoginFlow shows About App on Welcome, gates Send Code, and auto-submits full pasted OTP`() {
         val fakeGateway = AuthFlowTestGateway()
         val container = AppContainer(context, telegramGatewayOverride = fakeGateway)
         val viewModel = MainViewModel(container)
@@ -203,6 +212,16 @@ class BackupsMastersRobolectricTest {
             }
         }
 
+        // Step 1 Welcome: About Backups Masters card is visible and expands
+        composeRule.onNodeWithTag("welcome_about_app_card")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("welcome_about_app_details")
+            .performScrollTo()
+            .assertIsDisplayed()
+
         // Step 1 -> Step 2
         composeRule.onNodeWithTag("telegram_welcome_connect_button")
             .performScrollTo()
@@ -212,7 +231,7 @@ class BackupsMastersRobolectricTest {
         // While TDLib is still Initializing, Send Code must stay DISABLED even after typing a phone number
         composeRule.onNodeWithTag("telegram_phone_input")
             .performScrollTo()
-            .performTextInput("1712345678")
+            .performTextInput("01712345678")
         composeRule.onNodeWithTag("telegram_tdlib_initializing_status")
             .performScrollTo()
             .assertIsDisplayed()
@@ -250,25 +269,19 @@ class BackupsMastersRobolectricTest {
             .performScrollTo()
             .assertIsDisplayed()
 
-        // Wrong OTP displays clear inline error
+        // Wrong 5-digit OTP auto-submits immediately and shows clear inline error (no Verify tap needed)
         composeRule.onNodeWithTag("telegram_code_input").performTextInput("00000")
-        composeRule.onNodeWithTag("telegram_verify_code_button")
-            .performScrollTo()
-            .performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Incorrect verification code. Please double-check and try again.")
             .performScrollTo()
             .assertIsDisplayed()
 
-        // Valid OTP transitions to 2FA password step
+        // Pasting full Telegram OTP message extracts 5 digits and auto-submits straight into 2FA step!
+        fakeGateway.acceptNextCode = true
         composeRule.onNodeWithTag("telegram_code_input")
             .performScrollTo()
             .performTextClearance()
-        composeRule.onNodeWithTag("telegram_code_input").performTextInput("12345")
-        fakeGateway.acceptNextCode = true
-        composeRule.onNodeWithTag("telegram_verify_code_button")
-            .performScrollTo()
-            .performClick()
+        composeRule.onNodeWithTag("telegram_code_input").performTextInput("Login code: 12345.")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("telegram_password_input")
             .performScrollTo()
