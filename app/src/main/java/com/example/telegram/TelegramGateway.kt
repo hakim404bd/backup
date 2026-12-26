@@ -15,9 +15,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
@@ -179,7 +181,7 @@ class TdLibTelegramGateway(
                 )
                 client = tdClient
                 RedactingLogger.i(TAG, "TDLib client created successfully (API ID ${creds.apiId})")
-                requestCurrentAuthorizationState()
+                requestCurrentAuthorizationState(tdClient)
             } catch (t: Throwable) {
                 RedactingLogger.e(TAG, "Failed to create TDLib client: ${t.message}", t)
                 client = null
@@ -201,12 +203,20 @@ class TdLibTelegramGateway(
             return
         }
         scope.launch {
-            start()
+            val activeClient = synchronized(initLock) { client }
+            if (activeClient == null) {
+                start()
+            } else {
+                tdlibParametersInFlight.set(false)
+                requestCurrentAuthorizationState(activeClient)
+            }
         }
     }
 
-    private fun requestCurrentAuthorizationState() {
-        val activeClient = client ?: return
+    private fun awaitPublishedClient(): Client? = synchronized(initLock) { client }
+
+    private fun requestCurrentAuthorizationState(explicitClient: Client? = null) {
+        val activeClient = explicitClient ?: awaitPublishedClient() ?: return
         activeClient.send(TdApi.GetAuthorizationState()) { result ->
             when (result) {
                 is TdApi.AuthorizationState -> handleAuthorizationState(result)
@@ -425,11 +435,6 @@ class TdLibTelegramGateway(
 
     override suspend fun submitPhoneNumber(phoneNumber: String): Result<Unit> {
         _lastError.value = null
-        val precheckError = validateClientReadyForAuth(allowCodeState = true)
-        if (precheckError != null) {
-            _lastError.value = precheckError
-            return Result.failure(IllegalStateException(precheckError))
-        }
 
         val cleaned = phoneNumber.trim().replace(" ", "").replace("-", "")
         if (!cleaned.startsWith("+") || cleaned.count { it.isDigit() } < 7) {
@@ -437,6 +442,32 @@ class TdLibTelegramGateway(
             _lastError.value = err
             return Result.failure(IllegalArgumentException(err))
         }
+
+        // If TDLib is still starting up or closed/errored, nudge initialization and wait briefly
+        // before reporting an error so pressing Enter right away works reliably.
+        val currentState = _authState.value
+        if (currentState is TelegramAuthState.Initializing ||
+            currentState is TelegramAuthState.Closed ||
+            currentState is TelegramAuthState.Error
+        ) {
+            retryInitialization()
+            withTimeoutOrNull(10_000L) {
+                _authState.first { st ->
+                    st is TelegramAuthState.WaitingForPhone ||
+                        st is TelegramAuthState.WaitingForCode ||
+                        st is TelegramAuthState.MissingCredentials ||
+                        st is TelegramAuthState.NativeLibraryUnavailable ||
+                        st is TelegramAuthState.Ready
+                }
+            }
+        }
+
+        val precheckError = validateClientReadyForAuth(allowCodeState = true)
+        if (precheckError != null) {
+            _lastError.value = precheckError
+            return Result.failure(IllegalStateException(precheckError))
+        }
+
         lastSubmittedPhone = cleaned
         val settings = TdApi.PhoneNumberAuthenticationSettings().apply {
             allowFlashCall = false
@@ -828,7 +859,7 @@ class TdLibTelegramGateway(
     }
 
     private suspend fun sendRequest(function: TdApi.Function<*>): Result<TdApi.Object> {
-        val activeClient = client ?: run {
+        val activeClient = awaitPublishedClient() ?: run {
             val detail = when (val st = _authState.value) {
                 is TelegramAuthState.MissingCredentials -> st.message
                 is TelegramAuthState.NativeLibraryUnavailable -> st.reason

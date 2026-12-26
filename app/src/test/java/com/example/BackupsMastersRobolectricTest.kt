@@ -42,6 +42,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -294,6 +295,42 @@ class BackupsMastersRobolectricTest {
             .performClick()
         composeRule.waitForIdle()
         assertTrue(viewModel.telegramAuthState.value is TelegramAuthState.Ready)
+    }
+
+    @Test
+    fun `pressing keyboard Enter after typing phone number submits and opens OTP step`() {
+        val fakeGateway = AuthFlowTestGateway()
+        fakeGateway.emitAuthState(TelegramAuthState.WaitingForPhone)
+        val container = AppContainer(context, telegramGatewayOverride = fakeGateway)
+        val viewModel = MainViewModel(container)
+
+        composeRule.setContent {
+            BackupsMastersTheme(darkTheme = false) {
+                TelegramPhoneLoginFlow(viewModel = viewModel)
+            }
+        }
+
+        composeRule.onNodeWithTag("telegram_welcome_connect_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("telegram_phone_input")
+            .performScrollTo()
+            .performTextInput("01712345678")
+        composeRule.waitForIdle()
+
+        // Inline submit arrow is visible alongside the Send code button
+        composeRule.onNodeWithTag("telegram_phone_inline_send_button").assertIsDisplayed()
+
+        // Pressing keyboard Done / Enter submits the formatted phone number directly
+        composeRule.onNodeWithTag("telegram_phone_input").performImeAction()
+        composeRule.waitForIdle()
+
+        assertEquals("+8801712345678", fakeGateway.lastPhone)
+        composeRule.onNodeWithTag("telegram_code_input")
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     private class AuthFlowTestGateway : TelegramGateway {
