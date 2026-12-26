@@ -27,3 +27,7 @@ tdlib_session/
 *.enc
 recovery_key*.txt
 .android-preview/
+APK_DOWNLOAD/
+.build-outputs/
+*.apk
+
