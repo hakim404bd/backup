@@ -22,6 +22,7 @@ import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 interface TelegramGateway {
@@ -104,6 +105,8 @@ class TdLibTelegramGateway(
     @Volatile
     private var restartAfterClose: Boolean = false
 
+    private val tdlibParametersInFlight = AtomicBoolean(false)
+
     private var lastSubmittedPhone: String = ""
 
     private val pendingSendCompletions = ConcurrentHashMap<Long, CompletableDeferred<Result<TdApi.Message>>>()
@@ -120,6 +123,7 @@ class TdLibTelegramGateway(
             }
 
             _lastError.value = null
+            tdlibParametersInFlight.set(false)
 
             val creds = when (val check = TelegramConfigProvider.checkCredentials()) {
                 is TelegramConfigCheckResult.Valid -> check.credentials
@@ -147,7 +151,7 @@ class TdLibTelegramGateway(
                 }
             }
 
-            try {
+            runCatching {
                 Client.setLogMessageHandler(1) { verbosityLevel, message ->
                     val safeMsg = RedactingLogger.redact(message.orEmpty())
                     if (verbosityLevel <= 1) {
@@ -157,13 +161,8 @@ class TdLibTelegramGateway(
                     }
                 }
                 Client.execute(TdApi.SetLogVerbosityLevel(1))
-            } catch (t: Throwable) {
-                RedactingLogger.e(TAG, "TDLib native runtime failed to initialize: ${t.message}", t)
-                _authState.value = TelegramAuthState.NativeLibraryUnavailable(
-                    "TDLib native runtime failed to initialize: ${t.message ?: t.javaClass.simpleName}"
-                )
-                _connectionStatus.value = TelegramConnectionStatus.DISCONNECTED
-                return
+            }.onFailure { t ->
+                RedactingLogger.e(TAG, "Non-fatal TDLib log setup warning: ${t.message}")
             }
 
             try {
@@ -295,6 +294,7 @@ class TdLibTelegramGateway(
             is TdApi.AuthorizationStateClosed -> {
                 val shouldRestart = restartAfterClose
                 restartAfterClose = false
+                tdlibParametersInFlight.set(false)
                 synchronized(initLock) {
                     client = null
                 }
@@ -343,9 +343,14 @@ class TdLibTelegramGateway(
     }
 
     private suspend fun sendTdlibParameters() {
+        if (!tdlibParametersInFlight.compareAndSet(false, true)) {
+            return
+        }
+
         val creds = when (val check = TelegramConfigProvider.checkCredentials()) {
             is TelegramConfigCheckResult.Valid -> check.credentials
             is TelegramConfigCheckResult.Invalid -> {
+                tdlibParametersInFlight.set(false)
                 _authState.value = TelegramAuthState.MissingCredentials(check.reason)
                 return
             }
@@ -382,6 +387,12 @@ class TdLibTelegramGateway(
         val result = sendRequest(params)
         result.onFailure { err ->
             val msg = err.message ?: "Failed to initialize TDLib parameters."
+            if (msg.contains("Unexpected setTdlibParameters", ignoreCase = true)) {
+                RedactingLogger.d(TAG, "Ignoring duplicate setTdlibParameters after state transition")
+                requestCurrentAuthorizationState()
+                return
+            }
+            tdlibParametersInFlight.set(false)
             _lastError.value = msg
             _authState.value = TelegramAuthState.Error(msg)
         }

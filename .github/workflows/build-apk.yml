@@ -97,26 +97,43 @@ jobs:
           fi
 
       - name: Configure Ephemeral Build-Time Telegram Credentials
+        id: configure_secrets
         shell: bash
         env:
-          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
-          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID || vars.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH || vars.TELEGRAM_API_HASH }}
         run: |
           set -euo pipefail
-          if [ -n "${TELEGRAM_API_ID:-}" ] && [ -n "${TELEGRAM_API_HASH:-}" ]; then
+          CLEAN_ID="$(printf '%s' "${TELEGRAM_API_ID:-}" | tr -d '[:space:]')"
+          CLEAN_HASH="$(printf '%s' "${TELEGRAM_API_HASH:-}" | tr -d '[:space:]')"
+          if [ -n "$CLEAN_ID" ] && [ -n "$CLEAN_HASH" ]; then
             umask 077
-            printf 'TELEGRAM_API_ID=%s\nTELEGRAM_API_HASH=%s\n' "$TELEGRAM_API_ID" "$TELEGRAM_API_HASH" > .env
+            printf 'TELEGRAM_API_ID=%s\nTELEGRAM_API_HASH=%s\n' "$CLEAN_ID" "$CLEAN_HASH" > .env
+            echo "secrets_configured=true" >> "$GITHUB_OUTPUT"
             echo "Injected build-time Telegram credentials from GitHub Actions Secrets into ephemeral .env (values redacted)."
           else
-            echo "::warning::GitHub Repository Secrets TELEGRAM_API_ID and/or TELEGRAM_API_HASH are not set. The built APK will fall back to .env.example placeholders until you add both secrets in GitHub Settings -> Secrets and variables -> Actions."
+            echo "secrets_configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::GitHub Repository Secrets TELEGRAM_API_ID and/or TELEGRAM_API_HASH are not set. Add both in GitHub Settings -> Secrets and variables -> Actions."
           fi
 
       - name: Build Android Debug APK
         id: build_apk
         shell: bash
+        env:
+          SECRETS_CONFIGURED: ${{ steps.configure_secrets.outputs.secrets_configured }}
         run: |
           set -euo pipefail
-          ./gradlew :app:assembleDebug --stacktrace --no-daemon
+          # Force fresh BuildConfig generation without stale configuration cache so .env secrets are always compiled in.
+          ./gradlew :app:generateDebugBuildConfig --rerun-tasks --no-configuration-cache --no-daemon
+          if [ "$SECRETS_CONFIGURED" = "true" ]; then
+            BUILD_CFG="app/build/generated/source/buildConfig/debug/com/example/BuildConfig.java"
+            if grep -q "YOUR_TELEGRAM_API_ID\|YOUR_TELEGRAM_API_HASH" "$BUILD_CFG"; then
+              echo "::error::BuildConfig.java still contains placeholder Telegram credentials despite GitHub Secrets being set!"
+              exit 1
+            fi
+            echo "Verified BuildConfig.java contains injected build-time Telegram credentials (redacted)."
+          fi
+          ./gradlew :app:assembleDebug --no-configuration-cache --stacktrace --no-daemon
 
       - name: Clean Up Ephemeral Build Secrets
         if: always()
