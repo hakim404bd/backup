@@ -120,6 +120,13 @@ class MainViewModel(
     private val _appUnlocked = MutableStateFlow(false)
     val appUnlocked: StateFlow<Boolean> = _appUnlocked.asStateFlow()
 
+    private val _selectedFilesCategory = MutableStateFlow("ALL")
+    val selectedFilesCategory: StateFlow<String> = _selectedFilesCategory.asStateFlow()
+
+    fun setFilesCategoryFilter(category: String) {
+        _selectedFilesCategory.value = category
+    }
+
     init {
         viewModelScope.launch {
             vaultManager.refreshLockState()
@@ -229,6 +236,18 @@ class MainViewModel(
                 postMessage("Connected to '${info.title}'.")
             }
             .onFailure { postMessage(it.message ?: "Could not connect to channel.") }
+        _isBusy.value = false
+    }
+
+    fun connectSavedMessages() = viewModelScope.launch {
+        _isBusy.value = true
+        telegramGateway.connectSavedMessages()
+            .onSuccess { info ->
+                repo.settings.saveConnectedChannel(info.chatId, info.title, info.username, info.canPostMessages)
+                repo.logActivity(ActivityEventType.AUTH, "Connected Saved Messages", "Personal Telegram cloud storage ready.")
+                postMessage("Connected to your Telegram Saved Messages.")
+            }
+            .onFailure { postMessage(it.message ?: "Could not connect Saved Messages.") }
         _isBusy.value = false
     }
 
@@ -589,6 +608,18 @@ class MainViewModel(
     fun setAppLockEnabled(enabled: Boolean) = viewModelScope.launch {
         repo.settings.setAppLockEnabled(enabled)
         if (!enabled) _appUnlocked.value = true
+    }
+
+    fun updateFileManagementSettings(
+        showHiddenFiles: Boolean? = null,
+        showFileExtensions: Boolean? = null,
+        confirmBeforeDeleting: Boolean? = null
+    ) = viewModelScope.launch {
+        repo.settings.updateFileManagementSettings(
+            showHiddenFiles = showHiddenFiles,
+            showFileExtensions = showFileExtensions,
+            confirmBeforeDeleting = confirmBeforeDeleting
+        )
     }
 
     fun clearActivityLogs() = viewModelScope.launch {

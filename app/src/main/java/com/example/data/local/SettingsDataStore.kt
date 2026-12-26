@@ -43,12 +43,17 @@ data class AppSettings(
     val vaultKeyFingerprint: String = "",
     val vaultRecoveryExported: Boolean = false,
 
+    // File Management Preferences
+    val showHiddenFiles: Boolean = false,
+    val showFileExtensions: Boolean = true,
+    val confirmBeforeDeleting: Boolean = true,
+
     // Security & App Lock
     val appLockEnabled: Boolean = false,
 
-    // Appearance
-    val darkTheme: Boolean = true,
-    val accentPresetKey: String = "cyan",
+    // Appearance (Paper Light default; Deep Navy Dark selectable in Settings -> Appearance)
+    val darkTheme: Boolean = false,
+    val accentPresetKey: String = "blue",
     val languageCode: String = "en",
 
     // Media
@@ -95,6 +100,9 @@ class SettingsDataStore(private val context: Context) {
         val VAULT_WRAPPED_DEK = stringPreferencesKey("vault_wrapped_dek")
         val VAULT_WRAPPED_DEK_IV = stringPreferencesKey("vault_wrapped_dek_iv")
 
+        val SHOW_HIDDEN_FILES = booleanPreferencesKey("show_hidden_files")
+        val SHOW_FILE_EXTENSIONS = booleanPreferencesKey("show_file_extensions")
+        val CONFIRM_BEFORE_DELETING = booleanPreferencesKey("confirm_before_deleting")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val ACCENT_PRESET = stringPreferencesKey("accent_preset")
@@ -124,9 +132,12 @@ class SettingsDataStore(private val context: Context) {
             vaultAutoLockSeconds = prefs[Keys.VAULT_AUTO_LOCK_SECONDS] ?: 60,
             vaultKeyFingerprint = prefs[Keys.VAULT_KEY_FINGERPRINT] ?: "",
             vaultRecoveryExported = prefs[Keys.VAULT_RECOVERY_EXPORTED] ?: false,
+            showHiddenFiles = prefs[Keys.SHOW_HIDDEN_FILES] ?: false,
+            showFileExtensions = prefs[Keys.SHOW_FILE_EXTENSIONS] ?: true,
+            confirmBeforeDeleting = prefs[Keys.CONFIRM_BEFORE_DELETING] ?: true,
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
-            darkTheme = prefs[Keys.DARK_THEME] ?: true,
-            accentPresetKey = prefs[Keys.ACCENT_PRESET] ?: "cyan",
+            darkTheme = prefs[Keys.DARK_THEME] ?: false,
+            accentPresetKey = prefs[Keys.ACCENT_PRESET] ?: "blue",
             languageCode = prefs[Keys.LANGUAGE_CODE] ?: "en",
             defaultPlaybackSpeed = prefs[Keys.PLAYBACK_SPEED] ?: 1.0f,
             backgroundAudioEnabled = prefs[Keys.BACKGROUND_AUDIO] ?: true,
@@ -239,5 +250,17 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setAppLockEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled }
+    }
+
+    suspend fun updateFileManagementSettings(
+        showHiddenFiles: Boolean? = null,
+        showFileExtensions: Boolean? = null,
+        confirmBeforeDeleting: Boolean? = null
+    ) {
+        context.settingsDataStore.edit { prefs ->
+            showHiddenFiles?.let { prefs[Keys.SHOW_HIDDEN_FILES] = it }
+            showFileExtensions?.let { prefs[Keys.SHOW_FILE_EXTENSIONS] = it }
+            confirmBeforeDeleting?.let { prefs[Keys.CONFIRM_BEFORE_DELETING] = it }
+        }
     }
 }

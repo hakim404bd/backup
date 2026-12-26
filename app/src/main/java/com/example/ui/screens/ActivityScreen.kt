@@ -1,7 +1,12 @@
 package com.example.ui.screens
 
+import android.os.Environment
+import android.os.StatFs
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,21 +19,33 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DonutLarge
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,7 +56,9 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,9 +67,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.security.FormatUtils
 import com.example.data.local.TransferDirection
@@ -59,13 +82,429 @@ import com.example.data.local.TransferTaskEntity
 import com.example.ui.MainViewModel
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatusPill
+import com.example.ui.theme.DarkCharcoalCard
+import com.example.ui.theme.ElevatedCharcoal
+import com.example.ui.theme.InkBlack
+import com.example.ui.theme.InkHeroTile
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.TelegramBlue
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/**
+ * Tools Hub screen matching Screenshots 4 & 5:
+ * - Stark black "Storage analyzer" hero card (real StatFs)
+ * - Grouped "Clean up" card (Large files > 50 MB, SHA-256 Duplicates, Download Cache)
+ * - Grouped "Backups & Utilities" card (Transfer Queue, Auto Backup, Root Backup, Rebuild Channel Index)
+ */
+@Composable
+fun ToolsHubScreen(
+    viewModel: MainViewModel,
+    onOpenTransfers: () -> Unit,
+    onOpenUploadBackup: () -> Unit,
+    onOpenTelegramSetup: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val files by viewModel.regularFiles.collectAsStateWithLifecycle()
+    val activeTransfers by viewModel.activeTransfers.collectAsStateWithLifecycle()
+    val rootStatus by viewModel.rootStatus.collectAsStateWithLifecycle()
+    val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
+
+    var showLargeFilesDialog by remember { mutableStateOf(false) }
+    var showDuplicatesDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshCacheSize()
+    }
+
+    val largeFiles = remember(files) {
+        files.filter { it.sizeBytes >= 50L * 1024L * 1024L }.sortedByDescending { it.sizeBytes }
+    }
+    val duplicateGroups = remember(files) {
+        files.groupBy { it.sha256 }.filter { it.key.isNotBlank() && it.value.size > 1 }
+    }
+
+    val deviceStorage = remember {
+        runCatching {
+            val stat = StatFs(Environment.getDataDirectory().path)
+            val total = stat.totalBytes
+            val avail = stat.availableBytes
+            val used = (total - avail).coerceAtLeast(0L)
+            Triple(used, total, if (total > 0L) (used.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f)
+        }.getOrDefault(Triple(0L, 1L, 0f))
+    }
+
+    val isDark = settings.darkTheme
+    val heroBg = if (isDark) DarkCharcoalCard else InkBlack
+    val heroIconBg = if (isDark) ElevatedCharcoal else InkHeroTile
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Tools",
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.6).sp
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Free up space and manage your backups",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    onClick = onOpenSettings,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shadowElevation = if (isDark) 0.dp else 1.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("tools_settings_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Screenshot 4 Stark Black "Storage analyzer" Hero Card
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showLargeFilesDialog = true },
+                shape = RoundedCornerShape(26.dp),
+                colors = CardDefaults.cardColors(containerColor = heroBg),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(heroIconBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DonutLarge,
+                                contentDescription = "Storage analyzer",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Storage analyzer",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White
+                            )
+                            Text(
+                                text = "See what's using space",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF9CA3AF)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(heroIconBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = "Inspect storage",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = FormatUtils.formatBytes(deviceStorage.first),
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = MonoFontFamily
+                                    ),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "of ${FormatUtils.formatBytes(deviceStorage.second)} used",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF9CA3AF)
+                                )
+                            }
+                            Text(
+                                text = "${(deviceStorage.third * 100).toInt()}%",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color.White
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { deviceStorage.third },
+                            color = Color.White,
+                            trackColor = Color(0xFF2D2D2D),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(50))
+                        )
+                    }
+                }
+            }
+        }
+
+        // Clean up Section (matching Screenshot 4)
+        item {
+            Text(
+                text = "Clean up",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp)
+            )
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                border = if (isDark) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+                elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 1.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ToolsRowItem(
+                        icon = Icons.Default.FileCopy,
+                        title = "Large files",
+                        subtitle = "Files over 50 MB, biggest first · ${largeFiles.size} found",
+                        onClick = { showLargeFilesDialog = true }
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    )
+                    ToolsRowItem(
+                        icon = Icons.Default.ContentCopy,
+                        title = "Duplicates",
+                        subtitle = "Identical SHA-256 copies · ${duplicateGroups.size} group(s)",
+                        onClick = { showDuplicatesDialog = true }
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    )
+                    ToolsRowItem(
+                        icon = Icons.Default.CleaningServices,
+                        title = "Clear local download cache",
+                        subtitle = "Using ${FormatUtils.formatBytes(cacheSizeBytes)} · Cloud files stay safe",
+                        onClick = { viewModel.clearMediaCache() }
+                    )
+                }
+            }
+        }
+
+        // Backups & Files Utilities Section (matching Screenshot 5)
+        item {
+            Text(
+                text = "Backups & Utilities",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp)
+            )
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                border = if (isDark) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+                elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 1.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ToolsRowItem(
+                        icon = Icons.Default.SwapVert,
+                        title = "Transfer Queue & History",
+                        subtitle = "${activeTransfers.size} active upload/download task(s)",
+                        onClick = onOpenTransfers
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    )
+                    ToolsRowItem(
+                        icon = Icons.Default.Sync,
+                        title = "Auto Backup Schedule",
+                        subtitle = if (settings.autoBackupEnabled) "Active every ${settings.backupIntervalHours}h" else "Configure WorkManager folder sync",
+                        onClick = onOpenUploadBackup
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    )
+                    ToolsRowItem(
+                        icon = Icons.Default.AdminPanelSettings,
+                        title = "Root Backup (${rootStatus.provider.displayName})",
+                        subtitle = "SELinux: ${rootStatus.selinuxMode} · Protected paths guarded",
+                        onClick = onOpenUploadBackup
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    )
+                    ToolsRowItem(
+                        icon = Icons.Default.Restore,
+                        title = "Rebuild Channel Library",
+                        subtitle = "Rescan your Telegram channel after reinstall",
+                        onClick = onOpenTelegramSetup
+                    )
+                }
+            }
+        }
+    }
+
+    if (showLargeFilesDialog) {
+        AlertDialog(
+            onDismissRequest = { showLargeFilesDialog = false },
+            title = { Text("Large Cloud Files (> 50 MB)") },
+            text = {
+                if (largeFiles.isEmpty()) {
+                    Text("No indexed cloud files over 50 MB yet.")
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        largeFiles.take(8).forEach { f ->
+                            Text("• ${f.displayName} (${FormatUtils.formatBytes(f.sizeBytes)})", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLargeFilesDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showDuplicatesDialog) {
+        AlertDialog(
+            onDismissRequest = { showDuplicatesDialog = false },
+            title = { Text("SHA-256 Duplicate Check") },
+            text = {
+                if (duplicateGroups.isEmpty()) {
+                    Text("Zero duplicate cloud files detected. Streaming SHA-256 deduplication prevents duplicate uploads automatically.")
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        duplicateGroups.entries.take(6).forEach { (_, list) ->
+                            Text("• ${list.first().displayName} (${list.size} copies)", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDuplicatesDialog = false }) { Text("Close") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ToolsRowItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
 
 @Composable
 fun ActivityAndTransfersScreen(viewModel: MainViewModel) {
@@ -87,7 +526,8 @@ fun ActivityAndTransfersScreen(viewModel: MainViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
@@ -95,15 +535,22 @@ fun ActivityAndTransfersScreen(viewModel: MainViewModel) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Transfer Manager & Log", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                text = "Activity",
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.6).sp
+                )
+            )
             StatusPill(
-                label = if (isNetworkAvailable) "Network Online" else "Offline",
-                dotColor = if (isNetworkAvailable) StatusSuccess else StatusDanger
+                label = if (isNetworkAvailable) "Online" else "Offline",
+                dotColor = if (isNetworkAvailable) OnlineGreen else StatusDanger
             )
         }
 
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            listOf("Transfer Queue (${allTransfers.size})", "Activity History").forEachIndexed { idx, label ->
+            listOf("Transfers (${allTransfers.size})", "History").forEachIndexed { idx, label ->
                 SegmentedButton(
                     selected = selectedTab == idx,
                     onClick = { selectedTab = idx },
@@ -128,7 +575,7 @@ fun ActivityAndTransfersScreen(viewModel: MainViewModel) {
                 if (allTransfers.any { it.status == TransferStatus.COMPLETED.name || it.status == TransferStatus.CANCELLED.name }) {
                     OutlinedButton(
                         onClick = { viewModel.clearCompletedTransfers() },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.testTag("transfers_clear_completed_button")
                     ) {
                         Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -141,13 +588,13 @@ fun ActivityAndTransfersScreen(viewModel: MainViewModel) {
             if (filteredTransfers.isEmpty()) {
                 EmptyStateCard(
                     icon = Icons.Default.SwapVert,
-                    title = "No transfers in queue",
-                    subtitle = "Uploads, Auto Backups, Vault syncs, and downloads will show live progress, speed, and ETA here."
+                    title = "No active transfers",
+                    subtitle = "Uploads, Auto Backups, Vault syncs, and downloads display live speed, progress, and ETA here."
                 )
             } else {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 100.dp),
+                    contentPadding = PaddingValues(bottom = 110.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     items(filteredTransfers, key = { it.id }) { task ->
@@ -163,12 +610,9 @@ fun ActivityAndTransfersScreen(viewModel: MainViewModel) {
                 }
             }
         } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                if (recentActivity.isNotEmpty()) {
-                    OutlinedButton(onClick = { viewModel.clearActivityLogs() }, shape = RoundedCornerShape(12.dp)) {
+            if (recentActivity.isNotEmpty()) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    OutlinedButton(onClick = { viewModel.clearActivityLogs() }, shape = RoundedCornerShape(14.dp)) {
                         Text("Clear History")
                     }
                 }
@@ -177,27 +621,24 @@ fun ActivityAndTransfersScreen(viewModel: MainViewModel) {
                 EmptyStateCard(
                     icon = Icons.Default.History,
                     title = "No activity recorded yet",
-                    subtitle = "Authentication, uploads, downloads, backups, Vault encryption, and Root operations appear here."
+                    subtitle = "Telegram logins, uploads, downloads, backups, Vault encryption, and Root events appear here."
                 )
             } else {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 100.dp),
+                    contentPadding = PaddingValues(bottom = 110.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     items(recentActivity, key = { it.id }) { log ->
-                        val timeStr = SimpleDateFormat("MMM d, HH:mm:ss", Locale.US).format(Date(log.timestamp))
-                        Surface(
+                        val timeStr = SimpleDateFormat("MMM d, HH:mm", Locale.US).format(Date(log.timestamp))
+                        Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(
-                                1.dp,
-                                if (log.isError) StatusDanger.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline
-                            )
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            border = if (log.isError) BorderStroke(1.dp, StatusDanger.copy(alpha = 0.45f)) else null
                         ) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Row(
@@ -205,7 +646,7 @@ fun ActivityAndTransfersScreen(viewModel: MainViewModel) {
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "${log.eventType} • ${log.title}",
+                                        text = "${log.eventType} · ${log.title}",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = if (log.isError) StatusDanger else MaterialTheme.colorScheme.onSurface
                                     )
@@ -244,19 +685,18 @@ private fun TransferTaskCard(
 
     val statusColor = when (task.status) {
         TransferStatus.COMPLETED.name -> StatusSuccess
-        TransferStatus.RUNNING.name -> MaterialTheme.colorScheme.primary
+        TransferStatus.RUNNING.name -> TelegramBlue
         TransferStatus.PAUSED.name, TransferStatus.QUEUED.name -> StatusWarning
         else -> StatusDanger
     }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -278,7 +718,7 @@ private fun TransferTaskCard(
                     )
                     Text(
                         text = "${FormatUtils.formatBytes(task.transferredBytes)} / ${FormatUtils.formatBytes(task.totalBytes)}" +
-                            if (task.isVaultEncrypted) " • AES-256-GCM" else "",
+                            if (task.isVaultEncrypted) " · AES-256-GCM" else "",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -299,9 +739,9 @@ private fun TransferTaskCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "${(progress * 100).toInt()}% • ${FormatUtils.formatSpeed(task.speedBytesPerSec)}",
+                        text = "${(progress * 100).toInt()}% · ${FormatUtils.formatSpeed(task.speedBytesPerSec)}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                        color = MaterialTheme.colorScheme.primary
+                        color = TelegramBlue
                     )
                     Text(
                         text = "ETA: ${FormatUtils.formatEta(task.etaSeconds)}",
@@ -312,46 +752,25 @@ private fun TransferTaskCard(
             }
 
             if (!task.errorMessage.isNullOrBlank()) {
-                Text(
-                    text = task.errorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StatusDanger
-                )
+                Text(text = task.errorMessage, style = MaterialTheme.typography.bodySmall, color = StatusDanger)
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 when (task.status) {
                     TransferStatus.RUNNING.name, TransferStatus.QUEUED.name -> {
-                        IconButton(onClick = onPause) {
-                            Icon(Icons.Default.Pause, contentDescription = "Pause transfer")
-                        }
-                        IconButton(onClick = onCancel) {
-                            Icon(Icons.Default.Cancel, contentDescription = "Cancel transfer", tint = StatusDanger)
-                        }
+                        IconButton(onClick = onPause) { Icon(Icons.Default.Pause, contentDescription = "Pause transfer") }
+                        IconButton(onClick = onCancel) { Icon(Icons.Default.Cancel, contentDescription = "Cancel transfer", tint = StatusDanger) }
                     }
                     TransferStatus.PAUSED.name -> {
-                        IconButton(onClick = onResume) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = "Resume transfer")
-                        }
-                        IconButton(onClick = onCancel) {
-                            Icon(Icons.Default.Cancel, contentDescription = "Cancel transfer", tint = StatusDanger)
-                        }
+                        IconButton(onClick = onResume) { Icon(Icons.Default.PlayArrow, contentDescription = "Resume transfer") }
+                        IconButton(onClick = onCancel) { Icon(Icons.Default.Cancel, contentDescription = "Cancel transfer", tint = StatusDanger) }
                     }
                     TransferStatus.FAILED.name -> {
-                        IconButton(onClick = onRetry) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Retry transfer")
-                        }
-                        IconButton(onClick = onRemove) {
-                            Icon(Icons.Default.Delete, contentDescription = "Remove task", tint = StatusDanger)
-                        }
+                        IconButton(onClick = onRetry) { Icon(Icons.Default.Refresh, contentDescription = "Retry transfer") }
+                        IconButton(onClick = onRemove) { Icon(Icons.Default.Delete, contentDescription = "Remove task", tint = StatusDanger) }
                     }
                     else -> {
-                        IconButton(onClick = onRemove) {
-                            Icon(Icons.Default.Delete, contentDescription = "Remove from history")
-                        }
+                        IconButton(onClick = onRemove) { Icon(Icons.Default.Delete, contentDescription = "Remove from history") }
                     }
                 }
             }

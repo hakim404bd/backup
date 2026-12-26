@@ -10,16 +10,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 val BackupsShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
 fun BackupsMastersTheme(
-    darkTheme: Boolean = true,
-    accentPreset: AccentPreset = AccentPreset.ELECTRIC_CYAN,
+    darkTheme: Boolean = false,
+    accentPreset: AccentPreset = AccentPreset.NEON_BLUE,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) {
@@ -56,23 +56,35 @@ fun BackupsMastersTheme(
         )
     } else {
         lightColorScheme(
-            primary = NeonBlueDim,
+            primary = InkBlack,
             onPrimary = Color.White,
-            primaryContainer = NeonBlue.copy(alpha = 0.12f),
-            onPrimaryContainer = NeonBlueDim,
-            secondary = ElectricCyanDim,
+            primaryContainer = TelegramBlueSoft,
+            onPrimaryContainer = TelegramBlue,
+            secondary = TelegramBlue,
             onSecondary = Color.White,
+            secondaryContainer = TelegramBlueSoft,
+            onSecondaryContainer = TelegramBlue,
             tertiary = VaultAccent,
             onTertiary = Color.White,
-            background = LightBackground,
+            tertiaryContainer = VaultAccent.copy(alpha = 0.12f),
+            onTertiaryContainer = VaultAccent,
+            background = PaperBackground,
             onBackground = TextPrimaryLight,
-            surface = LightSurface,
+            surface = PaperSurface,
             onSurface = TextPrimaryLight,
-            surfaceVariant = LightSurfaceVariant,
+            surfaceVariant = PaperSurfaceVariant,
             onSurfaceVariant = TextSecondaryLight,
-            outline = Color(0xFFCBD5E1),
+            surfaceContainerLowest = PaperSurface,
+            surfaceContainerLow = PaperSurfaceLow,
+            surfaceContainer = PaperSurface,
+            surfaceContainerHigh = PaperSurfaceVariant,
+            surfaceContainerHighest = PaperSurfaceHighest,
+            outline = PaperOutline,
+            outlineVariant = PaperOutlineBright,
             error = StatusDanger,
-            onError = Color.White
+            onError = Color.White,
+            errorContainer = StatusDanger.copy(alpha = 0.12f),
+            onErrorContainer = StatusDanger
         )
     }
 

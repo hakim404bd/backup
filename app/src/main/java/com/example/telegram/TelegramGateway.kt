@@ -41,6 +41,8 @@ interface TelegramGateway {
     suspend fun loadAvailableChannels(): Result<List<TelegramChannelInfo>>
     suspend fun validateChannelAccess(chatId: Long): Result<TelegramChannelInfo>
     suspend fun resolveChannelByInput(input: String): Result<TelegramChannelInfo>
+    suspend fun connectSavedMessages(): Result<TelegramChannelInfo> =
+        Result.failure(UnsupportedOperationException("Saved Messages not implemented"))
 
     suspend fun uploadDocument(
         chatId: Long,
@@ -430,6 +432,25 @@ class TdLibTelegramGateway(
             .getOrElse { return Result.failure(it) } as? TdApi.Chat
             ?: return Result.failure(IllegalStateException("Channel '$trimmed' was not found."))
         return validateChannelAccess(chat.id)
+    }
+
+    override suspend fun connectSavedMessages(): Result<TelegramChannelInfo> {
+        val me = sendRequest(TdApi.GetMe())
+            .getOrElse { return Result.failure(it) } as? TdApi.User
+            ?: return Result.failure(IllegalStateException("Sign in to Telegram first."))
+        val chat = sendRequest(TdApi.CreatePrivateChat(me.id, false))
+            .getOrElse { return Result.failure(it) } as? TdApi.Chat
+            ?: return Result.failure(IllegalStateException("Could not open Saved Messages chat."))
+        return Result.success(
+            TelegramChannelInfo(
+                chatId = chat.id,
+                title = "Saved Messages",
+                username = me.usernames?.editableUsername.orEmpty(),
+                isPrivate = true,
+                canPostMessages = true,
+                memberCount = 1
+            )
+        )
     }
 
     override suspend fun uploadDocument(

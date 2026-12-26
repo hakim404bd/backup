@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -23,8 +24,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Android
@@ -41,11 +44,11 @@ import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
@@ -73,20 +76,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.security.FormatUtils
 import com.example.data.local.CloudFileEntity
 import com.example.data.local.FileCategory
+import com.example.data.local.FolderEntity
 import com.example.ui.MainViewModel
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.TelegramBlue
+import com.example.ui.theme.TelegramBlueSoft
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -107,12 +116,14 @@ fun FilesManagerScreen(
     onOpenUpload: () -> Unit
 ) {
     val context = LocalContext.current
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val files by viewModel.regularFiles.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val selectedCategory by viewModel.selectedFilesCategory.collectAsStateWithLifecycle()
 
+    var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var isGridView by remember { mutableStateOf(false) }
-    var selectedCategory by remember { mutableStateOf<String>("ALL") }
     var selectedFolderId by remember { mutableStateOf<Long?>(null) }
     var sortOption by remember { mutableStateOf(FileSortOption.NEWEST) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -124,8 +135,25 @@ fun FilesManagerScreen(
     var moveTarget by remember { mutableStateOf<CloudFileEntity?>(null) }
     var deleteConfirmTargets by remember { mutableStateOf<List<CloudFileEntity>>(emptyList()) }
 
-    val filteredFiles = remember(files, searchQuery, selectedCategory, selectedFolderId, sortOption) {
+    val activeFolder = remember(folders, selectedFolderId) {
+        folders.firstOrNull { it.id == selectedFolderId }
+    }
+
+    val visibleFolders = remember(folders, searchQuery, selectedFolderId, selectedCategory, settings.showHiddenFiles) {
+        if (selectedFolderId != null || selectedCategory != "ALL") {
+            emptyList()
+        } else {
+            folders.filter { folder ->
+                val hiddenOk = settings.showHiddenFiles || !folder.name.startsWith(".")
+                val queryOk = searchQuery.isBlank() || folder.name.contains(searchQuery, ignoreCase = true)
+                hiddenOk && queryOk
+            }
+        }
+    }
+
+    val filteredFiles = remember(files, searchQuery, selectedCategory, selectedFolderId, sortOption, settings.showHiddenFiles) {
         files.filter { file ->
+            val hiddenOk = settings.showHiddenFiles || !file.displayName.startsWith(".")
             val matchesSearch = searchQuery.isBlank() ||
                 file.displayName.contains(searchQuery, ignoreCase = true) ||
                 file.mimeType.contains(searchQuery, ignoreCase = true) ||
@@ -136,7 +164,7 @@ fun FilesManagerScreen(
                 else -> file.category == selectedCategory
             }
             val matchesFolder = selectedFolderId == null || file.folderId == selectedFolderId
-            matchesSearch && matchesCategory && matchesFolder
+            hiddenOk && matchesSearch && matchesCategory && matchesFolder
         }.let { list ->
             when (sortOption) {
                 FileSortOption.NEWEST -> list.sortedByDescending { it.uploadedAt }
@@ -147,18 +175,22 @@ fun FilesManagerScreen(
         }
     }
 
+    val dateFormatter = remember { SimpleDateFormat("MMM dd, yyyy", Locale.US) }
+    val isDark = settings.darkTheme
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Multi-Selection Action Bar or Search Header
+        // Multi-Selection Action Bar or Screenshot 1 Header ("Cloud Storage" + 3 circular icon buttons)
         if (selectedFileIds.isNotEmpty()) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
             ) {
                 Row(
                     modifier = Modifier
@@ -175,14 +207,19 @@ fun FilesManagerScreen(
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = {
-                        val targets = files.filter { it.id in selectedFileIds }
-                        targets.forEach { viewModel.toggleFavorite(it) }
+                        files.filter { it.id in selectedFileIds }.forEach { viewModel.toggleFavorite(it) }
                         selectedFileIds = emptySet()
                     }) {
                         Icon(Icons.Default.Star, contentDescription = "Toggle favorites")
                     }
                     IconButton(onClick = {
-                        deleteConfirmTargets = files.filter { it.id in selectedFileIds }
+                        val targets = files.filter { it.id in selectedFileIds }
+                        if (settings.confirmBeforeDeleting) {
+                            deleteConfirmTargets = targets
+                        } else {
+                            targets.forEach { viewModel.deleteCloudFile(it) }
+                            selectedFileIds = emptySet()
+                        }
                     }) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete selected", tint = StatusDanger)
                     }
@@ -194,32 +231,74 @@ fun FilesManagerScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search name, MIME, SHA-256...") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("files_search_input")
-                )
-                IconButton(
-                    onClick = { isGridView = !isGridView },
-                    modifier = Modifier.testTag("files_toggle_view_button")
-                ) {
-                    Icon(
-                        imageVector = if (isGridView) Icons.Default.ViewList else Icons.Default.GridView,
-                        contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view"
-                    )
-                }
-                Box {
-                    IconButton(
-                        onClick = { sortMenuExpanded = true },
-                        modifier = Modifier.testTag("files_sort_button")
+                if (activeFolder != null) {
+                    Surface(
+                        onClick = { selectedFolderId = null },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort files")
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "All folders")
+                        }
+                    }
+                }
+
+                Text(
+                    text = activeFolder?.name ?: "Cloud Storage",
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.6).sp
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                // Circular Search Button
+                Surface(
+                    onClick = {
+                        showSearchBar = !showSearchBar
+                        if (!showSearchBar) searchQuery = ""
+                    },
+                    shape = CircleShape,
+                    color = if (showSearchBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                    shadowElevation = if (isDark) 0.dp else 1.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("files_search_toggle_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search files",
+                            tint = if (showSearchBar) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                // Circular Sort Button
+                Box {
+                    Surface(
+                        onClick = { sortMenuExpanded = true },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shadowElevation = if (isDark) 0.dp else 1.dp,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("files_sort_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Sort,
+                                contentDescription = "Sort files",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                     DropdownMenu(
                         expanded = sortMenuExpanded,
@@ -236,82 +315,102 @@ fun FilesManagerScreen(
                         }
                     }
                 }
+
+                // Circular Grid/List Toggle Button
+                Surface(
+                    onClick = { isGridView = !isGridView },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shadowElevation = if (isDark) 0.dp else 1.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("files_toggle_view_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isGridView) Icons.Default.ViewList else Icons.Default.GridView,
+                            contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = showSearchBar) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search folders, filename, MIME, SHA-256...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("files_search_input")
+                )
             }
         }
 
-        // Category Filter Chips
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item {
-                FilterChip(
-                    selected = selectedCategory == "ALL",
-                    onClick = { selectedCategory = "ALL" },
-                    label = { Text("All") }
-                )
-            }
-            item {
-                FilterChip(
-                    selected = selectedCategory == "FAVORITES",
-                    onClick = { selectedCategory = "FAVORITES" },
-                    label = { Text("Favorites") },
-                    leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                )
-            }
-            items(FileCategory.entries) { cat ->
-                FilterChip(
-                    selected = selectedCategory == cat.name,
-                    onClick = { selectedCategory = cat.name },
-                    label = { Text(cat.label) }
-                )
-            }
-        }
-
-        // App-Managed Folders Row
+        // Category Filter Pills + New Folder Pill
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             item {
                 FilterChip(
-                    selected = selectedFolderId == null,
-                    onClick = { selectedFolderId = null },
-                    label = { Text("All Folders") }
+                    selected = selectedCategory == "ALL",
+                    onClick = { viewModel.setFilesCategoryFilter("ALL") },
+                    label = { Text("All") }
                 )
             }
-            items(folders, key = { it.id }) { folder ->
+            item {
                 FilterChip(
-                    selected = selectedFolderId == folder.id,
-                    onClick = {
-                        selectedFolderId = if (selectedFolderId == folder.id) null else folder.id
-                    },
-                    leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(folder.name) }
+                    selected = selectedCategory == "FAVORITES",
+                    onClick = { viewModel.setFilesCategoryFilter("FAVORITES") },
+                    label = { Text("Starred") },
+                    leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                )
+            }
+            items(FileCategory.entries) { cat ->
+                FilterChip(
+                    selected = selectedCategory == cat.name,
+                    onClick = { viewModel.setFilesCategoryFilter(cat.name) },
+                    label = { Text(cat.label) }
                 )
             }
             item {
                 OutlinedButton(
                     onClick = { showNewFolderDialog = true },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.testTag("files_new_folder_button")
                 ) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("New Folder")
                 }
             }
         }
 
-        // Files List or Grid
-        if (filteredFiles.isEmpty()) {
+        // Folders + Files List/Grid
+        if (visibleFolders.isEmpty() && filteredFiles.isEmpty()) {
             EmptyStateCard(
                 icon = Icons.Default.Folder,
-                title = "No matching cloud files",
+                title = "No matching files",
                 subtitle = if (files.isEmpty()) {
-                    "Upload files from Upload tab or rebuild your library from an existing private Telegram channel."
+                    "Upload files from the Telegram Cloud tab or rebuild your library from your private channel."
                 } else {
-                    "Adjust your search, category filter, or folder selection."
+                    "Try a different search, folder, or category filter."
                 },
                 action = {
-                    Button(onClick = onOpenUpload, shape = RoundedCornerShape(14.dp)) {
+                    Button(onClick = onOpenUpload, shape = RoundedCornerShape(24.dp)) {
                         Text("Upload Files")
                     }
                 }
@@ -321,13 +420,21 @@ fun FilesManagerScreen(
                 columns = GridCells.Adaptive(minSize = 152.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = 110.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(filteredFiles, key = { it.id }) { file ->
+                items(visibleFolders, key = { "folder_${it.id}" }) { folder ->
+                    FolderGridCard(
+                        folder = folder,
+                        dateLabel = dateFormatter.format(Date(folder.createdAt)),
+                        onClick = { selectedFolderId = folder.id }
+                    )
+                }
+                items(filteredFiles, key = { "file_${it.id}" }) { file ->
                     val isSelected = file.id in selectedFileIds
                     FileGridCard(
                         file = file,
+                        displayLabel = formatDisplayFileName(file.displayName, settings.showFileExtensions),
                         isSelected = isSelected,
                         onClick = {
                             if (selectedFileIds.isNotEmpty()) {
@@ -345,14 +452,32 @@ fun FilesManagerScreen(
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = 110.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(filteredFiles, key = { it.id }) { file ->
+                // Screenshot 1 exact Folder Rows
+                items(visibleFolders, key = { "folder_${it.id}" }) { folder ->
+                    val count = files.count { it.folderId == folder.id }
+                    FolderListCard(
+                        folder = folder,
+                        subtitle = "${dateFormatter.format(Date(folder.createdAt))} · $count file(s)",
+                        isDark = isDark,
+                        onClick = { selectedFolderId = folder.id },
+                        onDeleteCustom = if (!folder.isSystemFolder) {
+                            { viewModel.deleteFolder(folder.id) }
+                        } else null
+                    )
+                }
+
+                // Cloud File Rows
+                items(filteredFiles, key = { "file_${it.id}" }) { file ->
                     val isSelected = file.id in selectedFileIds
                     FileListRow(
                         file = file,
+                        displayLabel = formatDisplayFileName(file.displayName, settings.showFileExtensions),
+                        subtitle = "${dateFormatter.format(Date(file.uploadedAt))} · ${FormatUtils.formatBytes(file.sizeBytes)}",
                         isSelected = isSelected,
+                        isDark = isDark,
                         onClick = {
                             if (selectedFileIds.isNotEmpty()) {
                                 selectedFileIds = if (isSelected) selectedFileIds - file.id else selectedFileIds + file.id
@@ -363,7 +488,7 @@ fun FilesManagerScreen(
                         onLongClick = {
                             selectedFileIds = if (isSelected) selectedFileIds - file.id else selectedFileIds + file.id
                         },
-                        onToggleFavorite = { viewModel.toggleFavorite(file) }
+                        onOpenMenu = { detailFile = file }
                     )
                 }
             }
@@ -386,24 +511,23 @@ fun FilesManagerScreen(
             ) {
                 Text(
                     text = file.displayName,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${FormatUtils.formatBytes(file.sizeBytes)} • ${file.mimeType} • ${file.category}",
+                    text = "${FormatUtils.formatBytes(file.sizeBytes)} · ${file.mimeType} · ${file.category}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
+                            .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
@@ -413,17 +537,10 @@ fun FilesManagerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Telegram Msg #${file.telegramMessageId} • Uploaded: ${dateFmt.format(Date(file.uploadedAt))}",
+                            text = "Telegram Msg #${file.telegramMessageId} · Uploaded ${dateFmt.format(Date(file.uploadedAt))}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (file.downloadedAt != null) {
-                            Text(
-                                text = "Last downloaded: ${dateFmt.format(Date(file.downloadedAt))}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
                 }
 
@@ -434,7 +551,7 @@ fun FilesManagerScreen(
                             detailFile = null
                         },
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp)
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -447,7 +564,7 @@ fun FilesManagerScreen(
                                 viewModel.playCloudMedia(file, onOpenPlayer)
                             },
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(16.dp)
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -463,7 +580,7 @@ fun FilesManagerScreen(
                             renameTarget = file
                         },
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp)
                     ) {
                         Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -475,7 +592,7 @@ fun FilesManagerScreen(
                             moveTarget = file
                         },
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -490,7 +607,7 @@ fun FilesManagerScreen(
                                 detailFile = null
                             },
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(16.dp)
                         ) {
                             Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -499,21 +616,39 @@ fun FilesManagerScreen(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        detailFile = null
-                        deleteConfirmTargets = listOf(file)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusDanger),
-                    border = BorderStroke(1.dp, StatusDanger.copy(alpha = 0.6f))
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Delete Cloud File")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.toggleFavorite(file)
+                            detailFile = null
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.Default.Star, contentDescription = null, tint = if (file.isFavorite) StatusWarning else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (file.isFavorite) "Unstar" else "Star")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            detailFile = null
+                            if (settings.confirmBeforeDeleting) {
+                                deleteConfirmTargets = listOf(file)
+                            } else {
+                                viewModel.deleteCloudFile(file)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusDanger),
+                        border = BorderStroke(1.dp, StatusDanger.copy(alpha = 0.55f))
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Delete")
+                    }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(18.dp))
             }
         }
     }
@@ -523,13 +658,14 @@ fun FilesManagerScreen(
         var folderName by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showNewFolderDialog = false },
-            title = { Text("Create App-Managed Folder") },
+            title = { Text("Create Cloud Folder") },
             text = {
                 OutlinedTextField(
                     value = folderName,
                     onValueChange = { folderName = it },
                     label = { Text("Folder name") },
-                    singleLine = true
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
                 )
             },
             confirmButton = {
@@ -557,7 +693,8 @@ fun FilesManagerScreen(
                     value = newName,
                     onValueChange = { newName = it },
                     label = { Text("Display filename") },
-                    singleLine = true
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
                 )
             },
             confirmButton = {
@@ -587,15 +724,15 @@ fun FilesManagerScreen(
                                     viewModel.moveFileToFolder(target.id, folder.id)
                                     moveTarget = null
                                 }),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Default.Folder, contentDescription = null, tint = TelegramBlue)
                                 Text(folder.name, style = MaterialTheme.typography.bodyLarge)
                             }
                         }
@@ -615,7 +752,7 @@ fun FilesManagerScreen(
             title = { Text("Delete Cloud File(s)?") },
             text = {
                 Text(
-                    "This will permanently delete ${deleteConfirmTargets.size} file(s) from your connected Telegram channel and local index. Original local files on your device are never deleted."
+                    "This will remove ${deleteConfirmTargets.size} file(s) from your connected Telegram channel and local index. Original local files on your phone are never deleted."
                 )
             },
             confirmButton = {
@@ -635,67 +772,193 @@ fun FilesManagerScreen(
     }
 }
 
+private fun formatDisplayFileName(name: String, showExtension: Boolean): String {
+    if (showExtension) return name
+    val idx = name.lastIndexOf('.')
+    return if (idx > 0) name.substring(0, idx) else name
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderListCard(
+    folder: FolderEntity,
+    subtitle: String,
+    isDark: Boolean,
+    onClick: () -> Unit,
+    onDeleteCustom: (() -> Unit)?
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = if (isDark) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 1.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (isDark) TelegramBlue.copy(alpha = 0.18f) else TelegramBlueSoft),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Folder,
+                    contentDescription = folder.name,
+                    tint = TelegramBlue,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Folder actions",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Open folder") },
+                        onClick = {
+                            menuExpanded = false
+                            onClick()
+                        }
+                    )
+                    if (onDeleteCustom != null) {
+                        DropdownMenuItem(
+                            text = { Text("Delete folder", color = StatusDanger) },
+                            onClick = {
+                                menuExpanded = false
+                                onDeleteCustom()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderGridCard(
+    folder: FolderEntity,
+    dateLabel: String,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(TelegramBlueSoft),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Folder, contentDescription = folder.name, tint = TelegramBlue)
+            }
+            Text(folder.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(dateLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileListRow(
     file: CloudFileEntity,
+    displayLabel: String,
+    subtitle: String,
     isSelected: Boolean,
+    isDark: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onToggleFavorite: () -> Unit
+    onOpenMenu: () -> Unit
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
         ),
-        border = BorderStroke(
-            1.dp,
-            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-        )
+        border = if (isSelected) BorderStroke(1.5.dp, TelegramBlue) else if (isDark) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 1.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (isDark) TelegramBlue.copy(alpha = 0.16f) else TelegramBlueSoft),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (isSelected) Icons.Default.CheckCircle else categoryIcon(file.category),
                     contentDescription = file.category,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = TelegramBlue,
                     modifier = Modifier.size(22.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = file.displayName,
-                    style = MaterialTheme.typography.titleSmall,
+                    text = displayLabel,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${FormatUtils.formatBytes(file.sizeBytes)} • ${file.category}" +
-                        if (file.cachedLocalPath != null) " • Cached" else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = subtitle + if (file.isFavorite) " · ★" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = onToggleFavorite) {
+            IconButton(onClick = onOpenMenu) {
                 Icon(
-                    imageVector = if (file.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
-                    contentDescription = "Toggle favorite",
-                    tint = if (file.isFavorite) StatusWarning else MaterialTheme.colorScheme.onSurfaceVariant
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "File options",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -706,6 +969,7 @@ private fun FileListRow(
 @Composable
 private fun FileGridCard(
     file: CloudFileEntity,
+    displayLabel: String,
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
@@ -714,14 +978,11 @@ private fun FileGridCard(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
         ),
-        border = BorderStroke(
-            1.dp,
-            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-        )
+        border = if (isSelected) BorderStroke(1.5.dp, TelegramBlue) else null
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -732,24 +993,32 @@ private fun FileGridCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (isSelected) Icons.Default.CheckCircle else categoryIcon(file.category),
-                    contentDescription = file.category,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(26.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(TelegramBlueSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Default.CheckCircle else categoryIcon(file.category),
+                        contentDescription = file.category,
+                        tint = TelegramBlue,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
                 if (file.isFavorite) {
                     Icon(Icons.Default.Star, contentDescription = "Favorite", tint = StatusWarning, modifier = Modifier.size(18.dp))
                 }
             }
             Text(
-                text = file.displayName,
+                text = displayLabel,
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${FormatUtils.formatBytes(file.sizeBytes)} • ${file.category}",
+                text = FormatUtils.formatBytes(file.sizeBytes),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
