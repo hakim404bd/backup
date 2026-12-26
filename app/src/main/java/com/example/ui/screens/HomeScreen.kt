@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.os.Environment
 import android.os.StatFs
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -26,23 +26,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -59,12 +58,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.core.security.FormatUtils
 import com.example.data.local.TransferDirection
 import com.example.telegram.TelegramAuthState
@@ -76,13 +78,14 @@ import com.example.ui.theme.CategoryImagesGreen
 import com.example.ui.theme.CategoryVideosPurple
 import com.example.ui.theme.DarkCharcoalCard
 import com.example.ui.theme.ElevatedCharcoal
+import com.example.ui.theme.HeroCharcoalCard
+import com.example.ui.theme.HeroCharcoalTile
 import com.example.ui.theme.InkBlack
-import com.example.ui.theme.InkHeroTile
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.OnlineGreen
-import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.VaultAccent
 import com.example.vault.VaultLockState
+import java.util.Calendar
 
 @Composable
 fun HomeDashboardScreen(
@@ -103,8 +106,27 @@ fun HomeDashboardScreen(
     var showNewFolderDialog by remember { mutableStateOf(false) }
 
     val isDark = settings.darkTheme
-    val heroCardBg = if (isDark) DarkCharcoalCard else InkBlack
-    val heroTileBg = if (isDark) ElevatedCharcoal else InkHeroTile
+    val heroCardBg = if (isDark) DarkCharcoalCard else HeroCharcoalCard
+    val heroTileBg = if (isDark) ElevatedCharcoal else HeroCharcoalTile
+    val isTelegramConnected = authState is TelegramAuthState.Ready
+
+    val greeting = remember {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        when {
+            hour < 12 -> "Good morning"
+            hour < 17 -> "Good afternoon"
+            else -> "Good evening"
+        }
+    }
+
+    val avatarLetter = remember(authState) {
+        val st = authState
+        if (st is TelegramAuthState.Ready && st.displayName.isNotBlank()) {
+            st.displayName.first().uppercaseChar().toString()
+        } else {
+            "B"
+        }
+    }
 
     val deviceStorage = remember {
         runCatching {
@@ -123,78 +145,94 @@ fun HomeDashboardScreen(
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Minimal Top Header Row
+        // Top Header: Greeting + App Name + Stark Dark Circular Initial Button (Settings)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = greeting,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Text(
                         text = "Backups Masters",
                         style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 27.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.5).sp
+                            letterSpacing = (-0.6).sp
                         ),
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenTelegramSetup() }
-                            .testTag("home_telegram_status_pill")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(
-                                    if (authState is TelegramAuthState.Ready) OnlineGreen else StatusWarning,
-                                    CircleShape
-                                )
-                        )
-                        Text(
-                            text = when (val st = authState) {
-                                is TelegramAuthState.Ready ->
-                                    if (settings.connectedChannelTitle.isNotBlank()) "${st.displayName} · ${settings.connectedChannelTitle}" else "${st.displayName} · Tap to pick channel"
-                                else -> "Connect Telegram by phone number"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
 
                 Surface(
                     onClick = onOpenSettings,
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shadowElevation = 1.dp,
+                    color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else InkBlack,
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("home_settings_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(22.dp)
+                        Text(
+                            text = avatarLetter,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            ),
+                            color = Color.White
                         )
                     }
                 }
             }
         }
 
-        // Stark Obsidian Hero Quick-Action Card (matching Screenshot 2 top card)
+        // Pure White Search Pill Bar ("Search files, photos, people")
+        item {
+            Surface(
+                onClick = { onOpenFiles("ALL") },
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = if (isDark) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+                shadowElevation = if (isDark) 0.dp else 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .testTag("home_search_pill")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = "Search",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(21.dp)
+                    )
+                    Text(
+                        text = "Search files, photos, people",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Dark Charcoal Hero Cloud Card ("Backups Masters Cloud")
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(26.dp),
                 colors = CardDefaults.cardColors(containerColor = heroCardBg),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
@@ -202,82 +240,190 @@ fun HomeDashboardScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onOpenTelegramSetup() }
+                            .testTag("home_telegram_status_pill"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "CLOUD BACKUP USED",
-                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-                                color = Color(0xFF9CA3AF)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_app_logo),
+                                contentDescription = "Backups Masters Logo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(3.dp)
                             )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
                             Text(
-                                text = FormatUtils.formatBytes(stats.totalBytes),
-                                style = MaterialTheme.typography.headlineMedium.copy(
+                                text = "Backups Masters Cloud",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .background(
+                                            if (isTelegramConnected) OnlineGreen else Color(0xFF7B8494),
+                                            CircleShape
+                                        )
+                                )
+                                Text(
+                                    text = when (val st = authState) {
+                                        is TelegramAuthState.Ready ->
+                                            if (settings.connectedChannelTitle.isNotBlank()) {
+                                                "${st.displayName} · ${settings.connectedChannelTitle}"
+                                            } else {
+                                                "${st.displayName} · Connected"
+                                            }
+                                        else -> "Not connected"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF9CA3AF),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
+
+                    if (!isTelegramConnected) {
+                        Text(
+                            text = "Use your Telegram as a private cloud drive. Files stay in your own account.",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.5.sp,
+                                lineHeight = 19.sp
+                            ),
+                            color = Color(0xFFB4BDC9)
+                        )
+
+                        Surface(
+                            onClick = onOpenTelegramSetup,
+                            shape = RoundedCornerShape(30.dp),
+                            color = Color.White,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("home_telegram_connect_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 20.dp, end = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Connect Telegram",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = InkBlack
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(InkBlack),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = "Connect Telegram",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${FormatUtils.formatBytes(stats.totalBytes)} backed up",
+                                style = MaterialTheme.typography.titleMedium.copy(
                                     fontFamily = MonoFontFamily,
                                     fontWeight = FontWeight.Bold
                                 ),
                                 color = Color.White
                             )
-                        }
-                        Surface(
-                            onClick = onOpenTelegramSetup,
-                            shape = RoundedCornerShape(20.dp),
-                            color = heroTileBg,
-                            modifier = Modifier.testTag("home_telegram_connect_button")
-                        ) {
                             Text(
-                                text = if (settings.connectedChannelId != 0L) "${stats.totalFiles} files" else "Connect",
+                                text = "${stats.totalFiles} files",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                color = Color(0xFF9CA3AF)
                             )
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        HeroActionTile(
-                            icon = Icons.Default.Upload,
-                            label = "Upload",
-                            tileBg = heroTileBg,
-                            onClick = onOpenUpload,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("home_quick_upload_button")
-                        )
-                        HeroActionTile(
-                            icon = Icons.Default.CreateNewFolder,
-                            label = "Folder",
-                            tileBg = heroTileBg,
-                            onClick = { showNewFolderDialog = true },
-                            modifier = Modifier.weight(1f)
-                        )
-                        HeroActionTile(
-                            icon = Icons.Default.Sync,
-                            label = "Sync",
-                            tileBg = heroTileBg,
-                            onClick = {
-                                if (settings.connectedChannelId != 0L) {
-                                    viewModel.runBackupNow()
-                                } else {
-                                    onOpenTelegramSetup()
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HeroActionTile(
+                                icon = Icons.Default.Upload,
+                                label = "Upload",
+                                tileBg = heroTileBg,
+                                onClick = onOpenUpload,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("home_quick_upload_button")
+                            )
+                            HeroActionTile(
+                                icon = Icons.Default.CreateNewFolder,
+                                label = "Folder",
+                                tileBg = heroTileBg,
+                                onClick = { showNewFolderDialog = true },
+                                modifier = Modifier.weight(1f)
+                            )
+                            HeroActionTile(
+                                icon = Icons.Default.Sync,
+                                label = "Sync",
+                                tileBg = heroTileBg,
+                                onClick = {
+                                    if (settings.connectedChannelId != 0L) {
+                                        viewModel.runBackupNow()
+                                    } else {
+                                        onOpenTelegramSetup()
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Private Vault Tactile Card (matching Screenshot 2)
+        // Private Vault Tactile White Card
         item {
             val isUnlocked = vaultLock is VaultLockState.Unlocked
             Card(
@@ -300,7 +446,7 @@ fun HomeDashboardScreen(
                     Box(
                         modifier = Modifier
                             .size(50.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(15.dp))
                             .background(if (isDark) VaultAccent.copy(alpha = 0.2f) else InkBlack),
                         contentAlignment = Alignment.Center
                     ) {
@@ -329,7 +475,7 @@ fun HomeDashboardScreen(
                             )
                             Text(
                                 text = if (settings.vaultConfigured) {
-                                    "AES-256-GCM encrypted · ${stats.vaultCount} item(s)"
+                                    "End-to-end encrypted · ${stats.vaultCount} item(s)"
                                 } else {
                                     "End-to-end encrypted · PIN protected"
                                 },
@@ -359,11 +505,14 @@ fun HomeDashboardScreen(
             }
         }
 
-        // Library Section (matching Screenshot 2 grouped white card)
+        // Library Section
         item {
             Text(
                 text = "Library",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(top = 4.dp)
             )
@@ -379,50 +528,57 @@ fun HomeDashboardScreen(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     LibraryRowItem(
-                        icon = Icons.Default.PhotoLibrary,
+                        icon = Icons.Outlined.PhotoLibrary,
                         title = "Photos & videos",
-                        subtitle = "${stats.photoCount + stats.videoCount} files in Telegram cloud",
+                        subtitle = if (stats.photoCount + stats.videoCount > 0) {
+                            "On this phone · ${stats.photoCount + stats.videoCount} in cloud"
+                        } else {
+                            "On this phone"
+                        },
                         onClick = { onOpenFiles("PHOTOS") }
                     )
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 74.dp, end = 16.dp),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
                     )
                     LibraryRowItem(
-                        icon = Icons.Default.LibraryMusic,
+                        icon = Icons.Outlined.LibraryMusic,
                         title = "Music",
-                        subtitle = "Songs, audio recordings · ${stats.audioCount} files",
+                        subtitle = "Songs, albums, playlists",
                         onClick = { onOpenFiles("MUSIC") }
                     )
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 74.dp, end = 16.dp),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
                     )
                     LibraryRowItem(
-                        icon = Icons.Default.Description,
-                        title = "Documents",
-                        subtitle = "PDF, Word, Excel, PowerPoint · ${stats.documentCount} files",
-                        onClick = { onOpenFiles("DOCUMENTS") }
+                        icon = Icons.Outlined.Face,
+                        title = "People",
+                        subtitle = "Grouped by face",
+                        onClick = { onOpenFiles("PHOTOS") }
                     )
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 74.dp, end = 16.dp),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
                     )
                     LibraryRowItem(
-                        icon = Icons.Default.StarBorder,
+                        icon = Icons.Outlined.StarBorder,
                         title = "Starred",
-                        subtitle = "Favorites across cloud & device",
+                        subtitle = "Cloud and device",
                         onClick = { onOpenFiles("FAVORITES") }
                     )
                 }
             }
         }
 
-        // Colored-Dot Category Pills Strip (matching Screenshot 2 "On this device" strip)
+        // "On this device" Colored-Dot Category Pills Strip
         item {
             Text(
-                text = "In your cloud",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                text = "On this device",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(top = 4.dp)
             )
@@ -448,7 +604,7 @@ fun HomeDashboardScreen(
                         shadowElevation = if (isDark) 0.dp else 1.dp
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -473,7 +629,7 @@ fun HomeDashboardScreen(
             }
         }
 
-        // Phone Storage Card (exact match to Screenshot 2 bottom card, real StatFs telemetry)
+        // Phone Storage Card (real StatFs telemetry)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -493,14 +649,14 @@ fun HomeDashboardScreen(
                     ) {
                         Text(
                             text = "Phone storage",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "${(deviceStorage.third * 100).toInt()}%",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontFamily = MonoFontFamily,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.SemiBold
                             ),
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -511,7 +667,7 @@ fun HomeDashboardScreen(
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(8.dp)
+                            .height(7.dp)
                             .clip(RoundedCornerShape(50))
                     )
                     Text(
@@ -626,7 +782,7 @@ private fun HeroActionTile(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(80.dp),
+        modifier = modifier.height(76.dp),
         shape = RoundedCornerShape(20.dp),
         color = tileBg
     ) {
@@ -669,8 +825,8 @@ private fun LibraryRowItem(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow),
             contentAlignment = Alignment.Center
         ) {
             Icon(

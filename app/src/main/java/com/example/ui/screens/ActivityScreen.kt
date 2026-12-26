@@ -41,6 +41,17 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -84,6 +95,8 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.DarkCharcoalCard
 import com.example.ui.theme.ElevatedCharcoal
+import com.example.ui.theme.HeroCharcoalCard
+import com.example.ui.theme.HeroCharcoalTile
 import com.example.ui.theme.InkBlack
 import com.example.ui.theme.InkHeroTile
 import com.example.ui.theme.MonoFontFamily
@@ -108,7 +121,8 @@ fun ToolsHubScreen(
     onOpenTransfers: () -> Unit,
     onOpenUploadBackup: () -> Unit,
     onOpenTelegramSetup: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenFiles: (String) -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val files by viewModel.regularFiles.collectAsStateWithLifecycle()
@@ -141,8 +155,8 @@ fun ToolsHubScreen(
     }
 
     val isDark = settings.darkTheme
-    val heroBg = if (isDark) DarkCharcoalCard else InkBlack
-    val heroIconBg = if (isDark) ElevatedCharcoal else InkHeroTile
+    val heroBg = if (isDark) DarkCharcoalCard else HeroCharcoalCard
+    val heroIconBg = if (isDark) ElevatedCharcoal else HeroCharcoalTile
 
     LazyColumn(
         modifier = Modifier
@@ -161,14 +175,14 @@ fun ToolsHubScreen(
                     Text(
                         text = "Tools",
                         style = MaterialTheme.typography.displaySmall.copy(
-                            fontSize = 32.sp,
+                            fontSize = 31.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-0.6).sp
                         ),
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Free up space and manage your backups",
+                        text = "Free up space and manage your files",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -187,25 +201,25 @@ fun ToolsHubScreen(
                             imageVector = Icons.Default.Settings,
                             contentDescription = "Settings",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
             }
         }
 
-        // Screenshot 4 Stark Black "Storage analyzer" Hero Card
+        // Dark Charcoal "Storage analyzer" Hero Card
         item {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { showLargeFilesDialog = true },
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = heroBg),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     Row(
@@ -215,16 +229,16 @@ fun ToolsHubScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(46.dp)
                                 .clip(CircleShape)
                                 .background(heroIconBg),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.DonutLarge,
+                                imageVector = Icons.Outlined.PieChart,
                                 contentDescription = "Storage analyzer",
                                 tint = Color.White,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(23.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -241,7 +255,7 @@ fun ToolsHubScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
                                 .background(heroIconBg),
                             contentAlignment = Alignment.Center
@@ -291,10 +305,10 @@ fun ToolsHubScreen(
                         LinearProgressIndicator(
                             progress = { deviceStorage.third },
                             color = Color.White,
-                            trackColor = Color(0xFF2D2D2D),
+                            trackColor = Color(0xFF2D333B),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(7.dp)
+                                .height(6.dp)
                                 .clip(RoundedCornerShape(50))
                         )
                     }
@@ -302,7 +316,7 @@ fun ToolsHubScreen(
             }
         }
 
-        // Clean up Section (matching Screenshot 4)
+        // Clean up Section
         item {
             Text(
                 text = "Clean up",
@@ -322,39 +336,39 @@ fun ToolsHubScreen(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     ToolsRowItem(
-                        icon = Icons.Default.FileCopy,
+                        icon = Icons.Outlined.Description,
                         title = "Large files",
-                        subtitle = "Files over 50 MB, biggest first · ${largeFiles.size} found",
+                        subtitle = if (largeFiles.isEmpty()) "Files over 50 MB, biggest first" else "Files over 50 MB · ${largeFiles.size} found",
                         onClick = { showLargeFilesDialog = true }
                     )
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 74.dp, end = 16.dp),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
                     )
                     ToolsRowItem(
-                        icon = Icons.Default.ContentCopy,
+                        icon = Icons.Outlined.ContentCopy,
                         title = "Duplicates",
-                        subtitle = "Identical SHA-256 copies · ${duplicateGroups.size} group(s)",
+                        subtitle = if (duplicateGroups.isEmpty()) "Identical copies taking extra space" else "${duplicateGroups.size} duplicate group(s) detected",
                         onClick = { showDuplicatesDialog = true }
                     )
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 74.dp, end = 16.dp),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
                     )
                     ToolsRowItem(
-                        icon = Icons.Default.CleaningServices,
-                        title = "Clear local download cache",
-                        subtitle = "Using ${FormatUtils.formatBytes(cacheSizeBytes)} · Cloud files stay safe",
+                        icon = Icons.Outlined.Delete,
+                        title = "Recycle bin",
+                        subtitle = "Restore or clear cache (${FormatUtils.formatBytes(cacheSizeBytes)})",
                         onClick = { viewModel.clearMediaCache() }
                     )
                 }
             }
         }
 
-        // Backups & Files Utilities Section (matching Screenshot 5)
+        // Files Section
         item {
             Text(
-                text = "Backups & Utilities",
+                text = "Files",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.dp)
@@ -371,37 +385,86 @@ fun ToolsHubScreen(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     ToolsRowItem(
-                        icon = Icons.Default.SwapVert,
+                        icon = Icons.Outlined.Download,
+                        title = "Downloads",
+                        subtitle = "Open your Downloads folder",
+                        onClick = { onOpenFiles("ALL") }
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                    )
+                    ToolsRowItem(
+                        icon = Icons.Outlined.VisibilityOff,
+                        title = "Hidden files",
+                        subtitle = "Dot-files and hidden folders",
+                        onClick = onOpenSettings
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                    )
+                    ToolsRowItem(
+                        icon = Icons.Outlined.Inventory2,
+                        title = "Compress",
+                        subtitle = if (settings.autoBackupEnabled) "Auto Backup every ${settings.backupIntervalHours}h" else "Archive & sync folders to Telegram",
+                        onClick = onOpenUploadBackup
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                    )
+                    ToolsRowItem(
+                        icon = Icons.Outlined.PhoneAndroid,
+                        title = "Apps",
+                        subtitle = "Installed apps, info and APK sharing",
+                        onClick = { onOpenFiles("APK") }
+                    )
+                }
+            }
+        }
+
+        // Backups & Root Utilities Section
+        item {
+            Text(
+                text = "Cloud & Root Backup",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp)
+            )
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                border = if (isDark) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+                elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 1.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ToolsRowItem(
+                        icon = Icons.Outlined.SwapVert,
                         title = "Transfer Queue & History",
                         subtitle = "${activeTransfers.size} active upload/download task(s)",
                         onClick = onOpenTransfers
                     )
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 74.dp, end = 16.dp),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
                     )
                     ToolsRowItem(
-                        icon = Icons.Default.Sync,
-                        title = "Auto Backup Schedule",
-                        subtitle = if (settings.autoBackupEnabled) "Active every ${settings.backupIntervalHours}h" else "Configure WorkManager folder sync",
-                        onClick = onOpenUploadBackup
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 74.dp, end = 16.dp),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-                    )
-                    ToolsRowItem(
-                        icon = Icons.Default.AdminPanelSettings,
+                        icon = Icons.Outlined.AdminPanelSettings,
                         title = "Root Backup (${rootStatus.provider.displayName})",
                         subtitle = "SELinux: ${rootStatus.selinuxMode} · Protected paths guarded",
                         onClick = onOpenUploadBackup
                     )
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 74.dp, end = 16.dp),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
                     )
                     ToolsRowItem(
-                        icon = Icons.Default.Restore,
+                        icon = Icons.Outlined.Restore,
                         title = "Rebuild Channel Library",
                         subtitle = "Rescan your Telegram channel after reinstall",
                         onClick = onOpenTelegramSetup

@@ -51,6 +51,16 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.VideoFile
+import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -91,6 +101,7 @@ import com.example.data.local.FileCategory
 import com.example.data.local.FolderEntity
 import com.example.ui.MainViewModel
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.theme.InkBlack
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusWarning
@@ -245,7 +256,7 @@ fun FilesManagerScreen(
                 }
 
                 Text(
-                    text = activeFolder?.name ?: "Cloud Storage",
+                    text = activeFolder?.name ?: "Internal Storage",
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
@@ -257,36 +268,34 @@ fun FilesManagerScreen(
                     modifier = Modifier.weight(1f)
                 )
 
-                // Circular Search Button
+                // Stark Black Circular Search Button
                 Surface(
                     onClick = {
                         showSearchBar = !showSearchBar
                         if (!showSearchBar) searchQuery = ""
                     },
                     shape = CircleShape,
-                    color = if (showSearchBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-                    shadowElevation = if (isDark) 0.dp else 1.dp,
+                    color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else InkBlack,
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("files_search_toggle_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Default.Search,
+                            imageVector = Icons.Outlined.Search,
                             contentDescription = "Search files",
-                            tint = if (showSearchBar) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            tint = androidx.compose.ui.graphics.Color.White,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                // Circular Sort Button
+                // Stark Black Circular Sort Button
                 Box {
                     Surface(
                         onClick = { sortMenuExpanded = true },
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        shadowElevation = if (isDark) 0.dp else 1.dp,
+                        color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else InkBlack,
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("files_sort_button")
@@ -295,7 +304,7 @@ fun FilesManagerScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Sort,
                                 contentDescription = "Sort files",
-                                tint = MaterialTheme.colorScheme.onSurface,
+                                tint = androidx.compose.ui.graphics.Color.White,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -316,21 +325,20 @@ fun FilesManagerScreen(
                     }
                 }
 
-                // Circular Grid/List Toggle Button
+                // Stark Black Circular Grid/List Toggle Button
                 Surface(
                     onClick = { isGridView = !isGridView },
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shadowElevation = if (isDark) 0.dp else 1.dp,
+                    color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else InkBlack,
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("files_toggle_view_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (isGridView) Icons.Default.ViewList else Icons.Default.GridView,
+                            imageVector = if (isGridView) Icons.Outlined.ViewList else Icons.Outlined.GridView,
                             contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            tint = androidx.compose.ui.graphics.Color.White,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -809,14 +817,14 @@ private fun FolderListCard(
                 modifier = Modifier
                     .size(46.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (isDark) TelegramBlue.copy(alpha = 0.18f) else TelegramBlueSoft),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Folder,
+                    imageVector = Icons.Outlined.Folder,
                     contentDescription = folder.name,
-                    tint = TelegramBlue,
-                    modifier = Modifier.size(24.dp)
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -883,10 +891,10 @@ private fun FolderGridCard(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(TelegramBlueSoft),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Folder, contentDescription = folder.name, tint = TelegramBlue)
+                Icon(Icons.Outlined.Folder, contentDescription = folder.name, tint = MaterialTheme.colorScheme.onSurface)
             }
             Text(folder.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(dateLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -928,14 +936,14 @@ private fun FileListRow(
                 modifier = Modifier
                     .size(46.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (isDark) TelegramBlue.copy(alpha = 0.16f) else TelegramBlueSoft),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (isSelected) Icons.Default.CheckCircle else categoryIcon(file.category),
                     contentDescription = file.category,
-                    tint = TelegramBlue,
-                    modifier = Modifier.size(22.dp)
+                    tint = if (isSelected) TelegramBlue else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(21.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -997,14 +1005,14 @@ private fun FileGridCard(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(TelegramBlueSoft),
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isSelected) Icons.Default.CheckCircle else categoryIcon(file.category),
                         contentDescription = file.category,
-                        tint = TelegramBlue,
-                        modifier = Modifier.size(22.dp)
+                        tint = if (isSelected) TelegramBlue else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
                 if (file.isFavorite) {
@@ -1027,11 +1035,11 @@ private fun FileGridCard(
 }
 
 private fun categoryIcon(category: String): ImageVector = when (category) {
-    "PHOTOS" -> Icons.Default.Image
-    "VIDEOS" -> Icons.Default.VideoFile
-    "MUSIC", "AUDIO" -> Icons.Default.AudioFile
-    "ZIP", "RAR" -> Icons.Default.FolderZip
+    "PHOTOS" -> Icons.Outlined.Image
+    "VIDEOS" -> Icons.Outlined.VideoFile
+    "MUSIC", "AUDIO" -> Icons.Outlined.AudioFile
+    "ZIP", "RAR" -> Icons.Outlined.FolderZip
     "APK" -> Icons.Default.Android
-    "PDF", "WORD", "EXCEL", "POWERPOINT", "DOCUMENTS" -> Icons.Default.Description
-    else -> Icons.Default.InsertDriveFile
+    "PDF", "WORD", "EXCEL", "POWERPOINT", "DOCUMENTS" -> Icons.Outlined.Description
+    else -> Icons.Outlined.InsertDriveFile
 }

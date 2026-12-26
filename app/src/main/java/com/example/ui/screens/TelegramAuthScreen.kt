@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Cloud
@@ -39,6 +40,10 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -82,6 +88,8 @@ import com.example.ui.MainViewModel
 import com.example.ui.components.InfoBannerCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
+import com.example.ui.theme.HeroCharcoalTile
+import com.example.ui.theme.InkBlack
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.StatusDanger
@@ -229,19 +237,21 @@ fun TelegramPhoneLoginFlow(
                             Spacer(Modifier.height(10.dp))
                         }
 
-                        // Telegram Blue circular paper-plane emblem
+                        // Dark charcoal circular paper-plane emblem (matching reference Welcome screenshot)
                         Box(
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(62.dp)
                                 .clip(CircleShape)
-                                .background(TelegramBlue),
+                                .background(HeroCharcoalTile),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                imageVector = Icons.AutoMirrored.Outlined.Send,
                                 contentDescription = "Telegram Cloud",
                                 tint = Color.White,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .rotate(-30f)
                             )
                         }
 
@@ -249,65 +259,88 @@ fun TelegramPhoneLoginFlow(
                             Text(
                                 text = "Your Telegram,\nas a cloud drive.",
                                 style = MaterialTheme.typography.displaySmall.copy(
-                                    fontSize = 34.sp,
-                                    lineHeight = 40.sp,
+                                    fontSize = 35.sp,
+                                    lineHeight = 41.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = (-0.8).sp
                                 ),
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "Sign in once with your phone number. Your files live in your own private Telegram channel or Saved Messages — Backups Masters keeps the folders.",
-                                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
+                                text = "Sign in once. Your files live in your own Telegram account — Backups Masters keeps the folders.",
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 15.5.sp,
+                                    lineHeight = 23.sp
+                                ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
 
                         Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
                             OnboardingFeatureRow(
-                                icon = Icons.Default.Lock,
+                                icon = Icons.Outlined.Lock,
                                 title = "Private",
-                                subtitle = "Only you can see your files. AES-256-GCM Vault included."
+                                subtitle = "Only you can see your files"
                             )
                             OnboardingFeatureRow(
-                                icon = Icons.Default.Devices,
+                                icon = Icons.Outlined.Devices,
                                 title = "Everywhere",
-                                subtitle = "Phone, web, Mac, and desktop via Telegram MTProto"
+                                subtitle = "Phone, web, Mac and desktop"
                             )
                             OnboardingFeatureRow(
-                                icon = Icons.Default.CloudQueue,
-                                title = "Personal Storage",
-                                subtitle = "Uses the cloud storage Telegram gives your account"
+                                icon = Icons.Outlined.CloudQueue,
+                                title = "Free",
+                                subtitle = "Uses the storage Telegram gives you"
                             )
                         }
                     }
 
                     Spacer(Modifier.height(28.dp))
 
-                    Button(
+                    Surface(
                         onClick = { showPhoneStep = true },
+                        shape = RoundedCornerShape(30.dp),
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(58.dp)
-                            .testTag("telegram_welcome_connect_button"),
-                        shape = RoundedCornerShape(30.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
+                            .testTag("telegram_welcome_connect_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "Connect Telegram",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "Connect Telegram",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.onPrimary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.Send,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .rotate(-30f)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -355,19 +388,19 @@ fun TelegramPhoneLoginFlow(
 
                     Spacer(Modifier.height(18.dp))
 
-                    // Centered Telegram Blue rounded-square cloud badge
+                    // Centered soft icy-slate rounded-square cloud badge
                     Box(
                         modifier = Modifier
-                            .size(82.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(TelegramBlue),
+                            .size(76.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Cloud,
+                            imageVector = Icons.Outlined.CloudQueue,
                             contentDescription = "Telegram Cloud Storage",
-                            tint = Color.White,
-                            modifier = Modifier.size(42.dp)
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(34.dp)
                         )
                     }
 
@@ -659,7 +692,7 @@ fun TelegramPhoneLoginFlow(
             }
 
             3 -> {
-                // Step 3: Verification Code Entry
+                // Step 3: Verification Code Entry ("Enter the code" matching reference OTP screenshot)
                 val waitCode = authState as? TelegramAuthState.WaitingForCode
                 Column(
                     modifier = Modifier
@@ -680,38 +713,60 @@ fun TelegramPhoneLoginFlow(
                                 .size(48.dp)
                                 .testTag("telegram_code_back_button")
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Change phone number")
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Change phone number",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
                         }
                     }
 
                     Spacer(Modifier.height(18.dp))
 
+                    // Centered soft icy-slate rounded-square with outlined chat bubble icon
                     Box(
                         modifier = Modifier
-                            .size(82.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(TelegramBlue),
+                            .size(76.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Cloud, contentDescription = null, tint = Color.White, modifier = Modifier.size(42.dp))
+                        Icon(
+                            imageVector = Icons.Outlined.ChatBubbleOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(32.dp)
+                        )
                     }
 
                     Spacer(Modifier.height(22.dp))
 
                     Text(
-                        text = "Enter verification code",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        text = "Enter the code",
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "We sent a ${waitCode?.codeLength ?: 5}-digit login code via ${waitCode?.deliveryDescription ?: "your Telegram app"} (${waitCode?.phoneNumber.orEmpty()}).",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = if (waitCode?.deliveryDescription == "SMS") {
+                            "Telegram sent a ${waitCode.codeLength}-digit code via SMS to ${waitCode.phoneNumber}."
+                        } else {
+                            "Telegram sent the code to your Telegram app — check your other signed-in devices, not your SMS inbox."
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp
+                        ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 6.dp)
                     )
 
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(26.dp))
 
                     OutlinedTextField(
                         value = codeInput,
@@ -722,10 +777,15 @@ fun TelegramPhoneLoginFlow(
                             }
                         },
                         label = { Text("Login code") },
-                        placeholder = { Text("12345") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
+                            focusedLabelColor = MaterialTheme.colorScheme.onBackground,
+                            cursorColor = MaterialTheme.colorScheme.onBackground
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("telegram_code_input")
@@ -736,10 +796,16 @@ fun TelegramPhoneLoginFlow(
                     Button(
                         onClick = { viewModel.submitCode(codeInput) },
                         enabled = !isBusy && codeInput.length >= 4,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = Color(0xFFCFD6DF),
+                            disabledContentColor = Color(0xFF8B94A0)
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .height(52.dp)
                             .testTag("telegram_verify_code_button")
                     ) {
                         if (isBusy) {
@@ -751,19 +817,23 @@ fun TelegramPhoneLoginFlow(
                             Spacer(Modifier.width(10.dp))
                         }
                         Text(
-                            text = if (isBusy) "Verifying…" else "Verify code",
-                            style = MaterialTheme.typography.titleMedium
+                            text = if (isBusy) "Verifying…" else "Verify",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
                         )
                     }
 
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
 
                     TextButton(
                         onClick = { viewModel.resendCode() },
                         enabled = !isBusy,
                         modifier = Modifier.testTag("telegram_resend_code_button")
                     ) {
-                        Text("Resend code", color = TelegramBlue)
+                        Text(
+                            text = "Resend code",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                        )
                     }
 
                     if (!lastError.isNullOrBlank()) {
@@ -791,19 +861,28 @@ fun TelegramPhoneLoginFlow(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(82.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(TelegramBlue),
+                            .size(76.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(38.dp))
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(32.dp)
+                        )
                     }
 
                     Spacer(Modifier.height(22.dp))
 
                     Text(
                         text = "Two-step password",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(8.dp))
@@ -829,7 +908,13 @@ fun TelegramPhoneLoginFlow(
                         label = { Text("Cloud password") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
+                            focusedLabelColor = MaterialTheme.colorScheme.onBackground,
+                            cursorColor = MaterialTheme.colorScheme.onBackground
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("telegram_password_input")
@@ -840,10 +925,16 @@ fun TelegramPhoneLoginFlow(
                     Button(
                         onClick = { viewModel.submitPassword(passwordInput) },
                         enabled = !isBusy && passwordInput.isNotEmpty(),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = Color(0xFFCFD6DF),
+                            disabledContentColor = Color(0xFF8B94A0)
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .height(52.dp)
                             .testTag("telegram_verify_password_button")
                     ) {
                         if (isBusy) {
@@ -856,7 +947,7 @@ fun TelegramPhoneLoginFlow(
                         }
                         Text(
                             text = if (isBusy) "Unlocking…" else "Unlock session",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
                         )
                     }
 

@@ -385,7 +385,9 @@ class TdLibTelegramGateway(
         }
 
         val result = sendRequest(params)
-        result.onFailure { err ->
+        result.onSuccess {
+            requestCurrentAuthorizationState()
+        }.onFailure { err ->
             val msg = err.message ?: "Failed to initialize TDLib parameters."
             if (msg.contains("Unexpected setTdlibParameters", ignoreCase = true)) {
                 RedactingLogger.d(TAG, "Ignoring duplicate setTdlibParameters after state transition")
@@ -447,6 +449,7 @@ class TdLibTelegramGateway(
         }
         return sendRequest(TdApi.SetAuthenticationPhoneNumber(cleaned, settings))
             .map { Unit }
+            .onSuccess { requestCurrentAuthorizationState() }
             .onFailure { _lastError.value = it.message }
     }
 
@@ -466,6 +469,7 @@ class TdLibTelegramGateway(
         }
         return sendRequest(TdApi.CheckAuthenticationCode(cleaned))
             .map { Unit }
+            .onSuccess { requestCurrentAuthorizationState() }
             .onFailure { _lastError.value = it.message }
     }
 
@@ -484,6 +488,7 @@ class TdLibTelegramGateway(
         }
         return sendRequest(TdApi.CheckAuthenticationPassword(password))
             .map { Unit }
+            .onSuccess { requestCurrentAuthorizationState() }
             .onFailure { _lastError.value = it.message }
     }
 
@@ -504,6 +509,10 @@ class TdLibTelegramGateway(
                 is TelegramAuthState.Error -> Result.failure(IllegalStateException(st.message))
                 else -> Result.success(Unit)
             }
+        }
+        if (_authState.value is TelegramAuthState.Error || _authState.value is TelegramAuthState.Initializing) {
+            tdlibParametersInFlight.set(false)
+            requestCurrentAuthorizationState()
         }
         return sendRequest(TdApi.SetNetworkType(TdApi.NetworkTypeWiFi()))
             .map { Unit }

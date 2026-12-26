@@ -57,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -112,8 +113,8 @@ private data class TopLevelDestination(
 )
 
 private val topLevelDestinations = listOf(
-    TopLevelDestination(HomeRoute, "Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
-    TopLevelDestination(FilesRoute, "Files", Icons.Filled.Folder, Icons.Outlined.Folder, "nav_files"),
+    TopLevelDestination(HomeRoute, "Home", Icons.Outlined.Home, Icons.Outlined.Home, "nav_home"),
+    TopLevelDestination(FilesRoute, "Files", Icons.Outlined.Folder, Icons.Outlined.Folder, "nav_files"),
     TopLevelDestination(
         route = UploadRoute,
         label = "Cloud",
@@ -122,8 +123,8 @@ private val topLevelDestinations = listOf(
         testTag = "nav_upload",
         isCenterCloud = true
     ),
-    TopLevelDestination(ActivityRoute, "Activity", Icons.Filled.Search, Icons.Outlined.Search, "nav_activity"),
-    TopLevelDestination(ToolsRoute, "Tools", Icons.Filled.GridView, Icons.Outlined.GridView, "nav_tools")
+    TopLevelDestination(ActivityRoute, "Search", Icons.Outlined.Search, Icons.Outlined.Search, "nav_activity"),
+    TopLevelDestination(ToolsRoute, "Tools", Icons.Outlined.GridView, Icons.Outlined.GridView, "nav_tools")
 )
 
 class MainActivity : FragmentActivity() {
@@ -330,7 +331,13 @@ private fun BackupsMastersAppShell(viewModel: MainViewModel) {
                         composable<HomeRoute> {
                             HomeDashboardScreen(
                                 viewModel = viewModel,
-                                onOpenTelegramSetup = { navController.navigate(TelegramRoute) },
+                                onOpenTelegramSetup = {
+                                    if (authState is TelegramAuthState.Ready) {
+                                        navController.navigate(TelegramRoute)
+                                    } else {
+                                        navigateTopLevel(UploadRoute)
+                                    }
+                                },
                                 onOpenVault = { navController.navigate(VaultRoute) },
                                 onOpenUpload = { navigateTopLevel(UploadRoute) },
                                 onOpenFiles = { category ->
@@ -364,7 +371,11 @@ private fun BackupsMastersAppShell(viewModel: MainViewModel) {
                                 onOpenTransfers = { navigateTopLevel(ActivityRoute) },
                                 onOpenUploadBackup = { navigateTopLevel(UploadRoute) },
                                 onOpenTelegramSetup = { navController.navigate(TelegramRoute) },
-                                onOpenSettings = { navController.navigate(SettingsRoute) }
+                                onOpenSettings = { navController.navigate(SettingsRoute) },
+                                onOpenFiles = { category ->
+                                    viewModel.setFilesCategoryFilter(category)
+                                    navigateTopLevel(FilesRoute)
+                                }
                             )
                         }
                         composable<SettingsRoute> {
@@ -460,29 +471,32 @@ private fun FloatingPillBottomBar(
                     val selected = currentRouteMatches(dest.route)
 
                     if (dest.isCenterCloud) {
-                        // Center Telegram Paper-Plane Slot (Screenshots 1-5 & 9-10)
+                        // Center Telegram Paper-Plane Slot matching reference screenshots:
+                        // Idle: stark black tilted paper-plane + status dot; Active: 50dp black circle + white paper-plane
                         Box(
                             modifier = Modifier
-                                .size(52.dp)
+                                .size(50.dp)
                                 .clip(CircleShape)
                                 .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
                                 .clickable { onSelect(dest.route) }
                                 .testTag(dest.testTag),
                             contentAlignment = Alignment.Center
                         ) {
-                            Box(modifier = Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+                            Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = dest.selectedIcon,
                                     contentDescription = "Telegram Cloud",
-                                    tint = if (selected) MaterialTheme.colorScheme.onPrimary else TelegramBlue,
-                                    modifier = Modifier.size(22.dp)
+                                    tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .size(21.dp)
+                                        .rotate(-30f)
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
+                                        .size(7.dp)
                                         .align(Alignment.TopEnd)
                                         .background(
-                                            color = if (isTelegramReady) OnlineGreen else Color(0xFF9CA3AF),
+                                            color = if (isTelegramReady) OnlineGreen else Color(0xFF7B8494),
                                             shape = CircleShape
                                         )
                                 )
@@ -493,7 +507,7 @@ private fun FloatingPillBottomBar(
                         val contentColor = if (selected) {
                             MaterialTheme.colorScheme.onPrimary
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
                         }
 
                         Row(
@@ -502,8 +516,8 @@ private fun FloatingPillBottomBar(
                                 .background(pillBg)
                                 .clickable { onSelect(dest.route) }
                                 .padding(
-                                    horizontal = if (selected) 18.dp else 14.dp,
-                                    vertical = 13.dp
+                                    horizontal = if (selected) 18.dp else 13.dp,
+                                    vertical = 12.dp
                                 )
                                 .testTag(dest.testTag),
                             verticalAlignment = Alignment.CenterVertically,
@@ -513,7 +527,7 @@ private fun FloatingPillBottomBar(
                                 imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                 contentDescription = dest.label,
                                 tint = contentColor,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                             if (selected) {
                                 Text(
