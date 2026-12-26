@@ -35,9 +35,29 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import com.example.di.AppContainer
+import com.example.telegram.TdLibTelegramGateway
+import com.example.ui.MainViewModel
+import com.example.ui.screens.TelegramPhoneLoginFlow
+import com.example.ui.theme.BackupsMastersTheme
+import org.junit.Rule
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class BackupsMastersRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     private lateinit var context: Context
     private lateinit var db: BackupsDatabase
@@ -158,6 +178,174 @@ class BackupsMastersRobolectricTest {
         assertEquals(1, vaultList.size)
         assertEquals("id_scan.jpg", vaultList.first().originalFilename)
         assertEquals("AABBCC112233", vaultList.first().keyFingerprint)
+    }
+
+    @Test
+    fun `TdLibTelegramGateway formats clear actionable auth and API errors`() {
+        val gateway = TdLibTelegramGateway(context)
+        assertTrue(gateway.formatTdError(400, "API_ID_INVALID").contains("API ID"))
+        assertTrue(gateway.formatTdError(400, "PHONE_NUMBER_INVALID").contains("Invalid phone number"))
+        assertTrue(gateway.formatTdError(400, "PHONE_CODE_INVALID").contains("Incorrect verification code"))
+        assertTrue(gateway.formatTdError(400, "PHONE_CODE_EXPIRED").contains("expired"))
+        assertTrue(gateway.formatTdError(400, "PASSWORD_HASH_INVALID").contains("two-step"))
+        assertTrue(gateway.formatTdError(429, "FLOOD_WAIT_60").contains("rate limit"))
+    }
+
+    @Test
+    fun `TelegramPhoneLoginFlow disables Send Code until TDLib is initialized then completes Phone OTP and 2FA`() {
+        val fakeGateway = AuthFlowTestGateway()
+        val container = AppContainer(context, telegramGatewayOverride = fakeGateway)
+        val viewModel = MainViewModel(container)
+
+        composeRule.setContent {
+            BackupsMastersTheme(darkTheme = false) {
+                TelegramPhoneLoginFlow(viewModel = viewModel)
+            }
+        }
+
+        // Step 1 -> Step 2
+        composeRule.onNodeWithTag("telegram_welcome_connect_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // While TDLib is still Initializing, Send Code must stay DISABLED even after typing a phone number
+        composeRule.onNodeWithTag("telegram_phone_input")
+            .performScrollTo()
+            .performTextInput("1712345678")
+        composeRule.onNodeWithTag("telegram_tdlib_initializing_status")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_send_code_button")
+            .performScrollTo()
+            .assertIsNotEnabled()
+
+        // Missing credentials must also keep Send Code DISABLED and show clear banner
+        fakeGateway.emitAuthState(TelegramAuthState.MissingCredentials("Build secrets missing"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("telegram_send_code_button")
+            .performScrollTo()
+            .assertIsNotEnabled()
+        composeRule.onNodeWithText("Telegram API Credentials Required")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Once TDLib finishes initialization -> WaitingForPhone -> Send Code becomes ENABLED
+        fakeGateway.emitAuthState(TelegramAuthState.WaitingForPhone)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("telegram_tdlib_ready_status")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_send_code_button")
+            .performScrollTo()
+            .assertIsEnabled()
+
+        // Submit phone -> transitions to OTP step
+        composeRule.onNodeWithTag("telegram_send_code_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals("+8801712345678", fakeGateway.lastPhone)
+        composeRule.onNodeWithTag("telegram_code_input")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Wrong OTP displays clear inline error
+        composeRule.onNodeWithTag("telegram_code_input").performTextInput("00000")
+        composeRule.onNodeWithTag("telegram_verify_code_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Incorrect verification code. Please double-check and try again.")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Valid OTP transitions to 2FA password step
+        composeRule.onNodeWithTag("telegram_code_input")
+            .performScrollTo()
+            .performTextClearance()
+        composeRule.onNodeWithTag("telegram_code_input").performTextInput("12345")
+        fakeGateway.acceptNextCode = true
+        composeRule.onNodeWithTag("telegram_verify_code_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("telegram_password_input")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Submit 2FA password -> Ready
+        composeRule.onNodeWithTag("telegram_password_input").performTextInput("my-secret-2fa")
+        composeRule.onNodeWithTag("telegram_verify_password_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.telegramAuthState.value is TelegramAuthState.Ready)
+    }
+
+    private class AuthFlowTestGateway : TelegramGateway {
+        private val _authState = MutableStateFlow<TelegramAuthState>(TelegramAuthState.Initializing)
+        override val authState: StateFlow<TelegramAuthState> = _authState
+        override val connectionStatus: StateFlow<TelegramConnectionStatus> = MutableStateFlow(TelegramConnectionStatus.CONNECTING)
+        override val fileProgressEvents: Flow<TelegramFileProgress> = emptyFlow()
+        private val _lastError = MutableStateFlow<String?>(null)
+        override val lastError: StateFlow<String?> = _lastError
+
+        var lastPhone: String? = null
+        var acceptNextCode: Boolean = false
+
+        fun emitAuthState(state: TelegramAuthState) {
+            _authState.value = state
+        }
+
+        override fun start() {}
+
+        override suspend fun submitPhoneNumber(phoneNumber: String): Result<Unit> {
+            lastPhone = phoneNumber
+            _lastError.value = null
+            _authState.value = TelegramAuthState.WaitingForCode(phoneNumber, 5, "your Telegram app")
+            return Result.success(Unit)
+        }
+
+        override suspend fun submitAuthCode(code: String): Result<Unit> {
+            return if (acceptNextCode) {
+                _lastError.value = null
+                _authState.value = TelegramAuthState.WaitingForPassword("owner hint")
+                Result.success(Unit)
+            } else {
+                val err = "Incorrect verification code. Please double-check and try again."
+                _lastError.value = err
+                Result.failure(IllegalStateException(err))
+            }
+        }
+
+        override suspend fun submitPassword(password: String): Result<Unit> {
+            _lastError.value = null
+            _authState.value = TelegramAuthState.Ready(
+                userId = 404L,
+                displayName = "Hakim",
+                username = "hakim404bd",
+                phoneMasked = "••••5678"
+            )
+            return Result.success(Unit)
+        }
+
+        override suspend fun resendAuthCode() = Result.success(Unit)
+        override suspend fun reconnect() = Result.success(Unit)
+        override suspend fun logout() = Result.success(Unit)
+        override suspend fun loadAvailableChannels() = Result.success(emptyList<TelegramChannelInfo>())
+        override suspend fun validateChannelAccess(chatId: Long) = Result.failure<TelegramChannelInfo>(UnsupportedOperationException())
+        override suspend fun resolveChannelByInput(input: String) = Result.failure<TelegramChannelInfo>(UnsupportedOperationException())
+        override suspend fun uploadDocument(chatId: Long, localFilePath: String, caption: String, onProgress: (Long, Long) -> Unit) =
+            Result.failure<TelegramUploadedMessage>(UnsupportedOperationException())
+        override suspend fun downloadFile(fileId: Int, remoteFileId: String?, onProgress: (Long, Long) -> Unit) =
+            Result.failure<String>(UnsupportedOperationException())
+        override suspend fun cancelDownload(fileId: Int) {}
+        override suspend fun deleteMessages(chatId: Long, messageIds: List<Long>) = Result.success(Unit)
+        override suspend fun fetchChannelMessages(chatId: Long, maxMessages: Int) = Result.success(emptyList<TelegramChannelMessage>())
+        override fun clearError() {
+            _lastError.value = null
+        }
     }
 
     private class TestChannelHistoryGateway(

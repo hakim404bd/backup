@@ -96,12 +96,33 @@ jobs:
             fi
           fi
 
+      - name: Configure Ephemeral Build-Time Telegram Credentials
+        shell: bash
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          set -euo pipefail
+          if [ -n "${TELEGRAM_API_ID:-}" ] && [ -n "${TELEGRAM_API_HASH:-}" ]; then
+            umask 077
+            printf 'TELEGRAM_API_ID=%s\nTELEGRAM_API_HASH=%s\n' "$TELEGRAM_API_ID" "$TELEGRAM_API_HASH" > .env
+            echo "Injected build-time Telegram credentials from GitHub Actions Secrets into ephemeral .env (values redacted)."
+          else
+            echo "::warning::GitHub Repository Secrets TELEGRAM_API_ID and/or TELEGRAM_API_HASH are not set. The built APK will fall back to .env.example placeholders until you add both secrets in GitHub Settings -> Secrets and variables -> Actions."
+          fi
+
       - name: Build Android Debug APK
         id: build_apk
         shell: bash
         run: |
           set -euo pipefail
           ./gradlew :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Clean Up Ephemeral Build Secrets
+        if: always()
+        shell: bash
+        run: |
+          rm -f .env
 
       - name: Validate Generated Debug APK
         id: validate_apk

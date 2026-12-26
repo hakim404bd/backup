@@ -86,6 +86,7 @@ class MainViewModel(
 
     val telegramAuthState: StateFlow<TelegramAuthState> = telegramGateway.authState
     val telegramConnectionStatus: StateFlow<TelegramConnectionStatus> = telegramGateway.connectionStatus
+    val telegramLastError: StateFlow<String?> = telegramGateway.lastError
     val vaultLockState: StateFlow<VaultLockState> = vaultManager.lockState
     val rootStatus: StateFlow<RootEnvironmentStatus> = rootManager.status
     val isNetworkAvailable: StateFlow<Boolean> = transferManager.isNetworkAvailable
@@ -155,10 +156,18 @@ class MainViewModel(
     }
 
     // --- Telegram Auth & Channel ---
+    fun ensureTelegramInitialized() {
+        telegramGateway.retryInitialization()
+    }
+
+    fun clearTelegramError() {
+        telegramGateway.clearError()
+    }
+
     fun submitPhone(phone: String) = viewModelScope.launch {
         _isBusy.value = true
         telegramGateway.submitPhoneNumber(phone)
-            .onSuccess { postMessage("Verification code sent to Telegram.") }
+            .onSuccess { postMessage("Verification code requested from Telegram.") }
             .onFailure { postMessage(it.message ?: "Phone submission failed.") }
         _isBusy.value = false
     }
@@ -166,7 +175,7 @@ class MainViewModel(
     fun submitCode(code: String) = viewModelScope.launch {
         _isBusy.value = true
         telegramGateway.submitAuthCode(code)
-            .onSuccess { postMessage("Verification code accepted.") }
+            .onSuccess { postMessage("Verification code submitted.") }
             .onFailure { postMessage(it.message ?: "Invalid verification code.") }
         _isBusy.value = false
     }
@@ -174,21 +183,25 @@ class MainViewModel(
     fun submitPassword(password: String) = viewModelScope.launch {
         _isBusy.value = true
         telegramGateway.submitPassword(password)
-            .onSuccess { postMessage("Two-step password verified.") }
+            .onSuccess { postMessage("Two-step password submitted.") }
             .onFailure { postMessage(it.message ?: "Invalid 2FA password.") }
         _isBusy.value = false
     }
 
     fun resendCode() = viewModelScope.launch {
+        _isBusy.value = true
         telegramGateway.resendAuthCode()
             .onSuccess { postMessage("Requested a new verification code.") }
             .onFailure { postMessage(it.message ?: "Could not resend code.") }
+        _isBusy.value = false
     }
 
     fun reconnectTelegram() = viewModelScope.launch {
+        _isBusy.value = true
         telegramGateway.reconnect()
-            .onSuccess { postMessage("Reconnection triggered.") }
+            .onSuccess { postMessage("Telegram TDLib initialization started.") }
             .onFailure { postMessage(it.message ?: "Reconnect failed.") }
+        _isBusy.value = false
     }
 
     fun logoutTelegram() = viewModelScope.launch {

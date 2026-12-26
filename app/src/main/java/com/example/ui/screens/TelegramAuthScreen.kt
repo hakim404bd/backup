@@ -57,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -153,25 +154,45 @@ fun TelegramPhoneLoginFlow(
     onNavigateBack: () -> Unit = {}
 ) {
     val authState by viewModel.telegramAuthState.collectAsStateWithLifecycle()
+    val lastError by viewModel.telegramLastError.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     var showPhoneStep by rememberSaveable { mutableStateOf(false) }
+    var editingPhoneFromCode by rememberSaveable { mutableStateOf(false) }
     var selectedCountryIndex by rememberSaveable { mutableStateOf(0) }
     var countryDropdownOpen by remember { mutableStateOf(false) }
     var phoneInput by rememberSaveable { mutableStateOf("") }
     var codeInput by rememberSaveable { mutableStateOf("") }
     var passwordInput by rememberSaveable { mutableStateOf("") }
 
+    LaunchedEffect(Unit) {
+        viewModel.ensureTelegramInitialized()
+    }
+
+    LaunchedEffect(authState) {
+        if (authState is TelegramAuthState.WaitingForCode) {
+            editingPhoneFromCode = false
+            showPhoneStep = true
+        } else if (authState is TelegramAuthState.WaitingForPassword) {
+            editingPhoneFromCode = false
+            showPhoneStep = true
+        }
+    }
+
     val selectedCountry = countryDialOptions.getOrElse(selectedCountryIndex) { countryDialOptions.first() }
 
     val effectiveStep = when (authState) {
-        is TelegramAuthState.WaitingForCode -> 3
+        is TelegramAuthState.WaitingForCode -> if (editingPhoneFromCode) 2 else 3
         is TelegramAuthState.WaitingForPassword -> 4
         else -> if (showPhoneStep) 2 else 1
     }
 
     BackHandler(enabled = effectiveStep == 2 && !showBackOnWelcome) {
-        showPhoneStep = false
+        if (editingPhoneFromCode && authState is TelegramAuthState.WaitingForCode) {
+            editingPhoneFromCode = false
+        } else {
+            showPhoneStep = false
+        }
     }
 
     Surface(
@@ -294,7 +315,11 @@ fun TelegramPhoneLoginFlow(
             2 -> {
                 // Step 2: Phone Number Login ("Connect Telegram")
                 val cleanedDigits = phoneInput.filter { it.isDigit() }
-                val canSubmitPhone = !isBusy && cleanedDigits.length >= 6
+                val isTdLibInitializing = authState is TelegramAuthState.Initializing ||
+                    authState is TelegramAuthState.LoggingOut
+                val isTdLibReadyForPhone = authState is TelegramAuthState.WaitingForPhone ||
+                    (editingPhoneFromCode && authState is TelegramAuthState.WaitingForCode)
+                val canSubmitPhone = isTdLibReadyForPhone && !isBusy && cleanedDigits.length >= 6
 
                 Column(
                     modifier = Modifier
@@ -309,7 +334,13 @@ fun TelegramPhoneLoginFlow(
                         horizontalArrangement = Arrangement.Start
                     ) {
                         IconButton(
-                            onClick = { showPhoneStep = false },
+                            onClick = {
+                                if (editingPhoneFromCode && authState is TelegramAuthState.WaitingForCode) {
+                                    editingPhoneFromCode = false
+                                } else {
+                                    showPhoneStep = false
+                                }
+                            },
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("telegram_phone_back_button")
@@ -420,6 +451,7 @@ fun TelegramPhoneLoginFlow(
                             value = phoneInput,
                             onValueChange = { raw ->
                                 phoneInput = raw.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }
+                                if (lastError != null) viewModel.clearTelegramError()
                             },
                             label = { Text("Phone number") },
                             placeholder = { Text("Your number") },
@@ -447,10 +479,54 @@ fun TelegramPhoneLoginFlow(
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(14.dp))
+
+                    // Live TDLib Readiness Pill
+                    when {
+                        isTdLibInitializing -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.testTag("telegram_tdlib_initializing_status")
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = TelegramBlue
+                                )
+                                Text(
+                                    text = "Initializing Telegram TDLib client…",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        isTdLibReadyForPhone -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.testTag("telegram_tdlib_ready_status")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(OnlineGreen)
+                                )
+                                Text(
+                                    text = "Telegram MTProto client ready",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(18.dp))
 
                     Button(
                         onClick = {
+                            editingPhoneFromCode = false
                             val trimmed = phoneInput.trim().replace(" ", "").replace("-", "")
                             val fullNumber = if (trimmed.startsWith("+")) {
                                 trimmed
@@ -472,58 +548,112 @@ fun TelegramPhoneLoginFlow(
                             .height(56.dp)
                             .testTag("telegram_send_code_button")
                     ) {
-                        if (isBusy) {
+                        if (isBusy || isTdLibInitializing) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
+                                color = if (canSubmitPhone) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(Modifier.width(10.dp))
                         }
                         Text(
-                            text = "Send code",
+                            text = when {
+                                isTdLibInitializing -> "Initializing Telegram…"
+                                isBusy -> "Sending code…"
+                                else -> "Send code"
+                            },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                         )
                     }
 
                     Spacer(Modifier.height(20.dp))
 
-                    // Honest runtime status diagnostics (never hides phone login UI)
+                    // Honest runtime status diagnostics (never fakes success)
                     when (val state = authState) {
                         is TelegramAuthState.MissingCredentials -> {
                             InfoBannerCard(
                                 icon = Icons.Default.ErrorOutline,
                                 title = "Telegram API Credentials Required",
-                                message = "Set TELEGRAM_API_ID and TELEGRAM_API_HASH in the AI Studio Secrets panel or local gitignored .env file and rebuild to activate live MTProto sign-in.",
+                                message = state.message,
                                 accent = StatusWarning
                             )
                         }
                         is TelegramAuthState.NativeLibraryUnavailable -> {
-                            InfoBannerCard(
-                                icon = Icons.Default.ErrorOutline,
-                                title = "TDLib Runtime Notice",
-                                message = state.reason,
-                                accent = StatusWarning
-                            )
-                        }
-                        is TelegramAuthState.Error -> {
-                            InfoBannerCard(
-                                icon = Icons.Default.ErrorOutline,
-                                title = "Telegram Sign-In Notice",
-                                message = state.message,
-                                accent = StatusDanger
-                            )
-                        }
-                        is TelegramAuthState.Closed -> {
-                            OutlinedButton(
-                                onClick = { viewModel.reconnectTelegram() },
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Restart TDLib Session")
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                InfoBannerCard(
+                                    icon = Icons.Default.ErrorOutline,
+                                    title = "TDLib Native Runtime Error",
+                                    message = state.reason,
+                                    accent = StatusDanger
+                                )
+                                OutlinedButton(
+                                    onClick = { viewModel.reconnectTelegram() },
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("telegram_retry_init_button")
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Retry TDLib Initialization")
+                                }
                             }
                         }
-                        else -> Unit
+                        is TelegramAuthState.Error -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                InfoBannerCard(
+                                    icon = Icons.Default.ErrorOutline,
+                                    title = "Telegram Initialization Error",
+                                    message = state.message,
+                                    accent = StatusDanger
+                                )
+                                OutlinedButton(
+                                    onClick = { viewModel.reconnectTelegram() },
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("telegram_retry_init_button")
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Retry TDLib Initialization")
+                                }
+                            }
+                        }
+                        is TelegramAuthState.Closed -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                InfoBannerCard(
+                                    icon = Icons.Default.ErrorOutline,
+                                    title = "TDLib Session Closed",
+                                    message = "The Telegram client session is closed. Tap below to initialize a fresh MTProto session.",
+                                    accent = StatusWarning
+                                )
+                                OutlinedButton(
+                                    onClick = { viewModel.reconnectTelegram() },
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("telegram_retry_init_button")
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Restart TDLib Session")
+                                }
+                            }
+                        }
+                        else -> {
+                            if (!lastError.isNullOrBlank()) {
+                                InfoBannerCard(
+                                    icon = Icons.Default.ErrorOutline,
+                                    title = "Authentication Error",
+                                    message = lastError.orEmpty(),
+                                    accent = StatusDanger
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -541,10 +671,16 @@ fun TelegramPhoneLoginFlow(
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
                         IconButton(
-                            onClick = { showPhoneStep = true },
-                            modifier = Modifier.size(48.dp)
+                            onClick = {
+                                editingPhoneFromCode = true
+                                showPhoneStep = true
+                                viewModel.clearTelegramError()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("telegram_code_back_button")
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Change phone number")
                         }
                     }
 
@@ -569,7 +705,7 @@ fun TelegramPhoneLoginFlow(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "We sent a ${waitCode?.codeLength ?: 5}-digit login code to your Telegram app (${waitCode?.phoneNumber.orEmpty()}).",
+                        text = "We sent a ${waitCode?.codeLength ?: 5}-digit login code via ${waitCode?.deliveryDescription ?: "your Telegram app"} (${waitCode?.phoneNumber.orEmpty()}).",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -579,7 +715,12 @@ fun TelegramPhoneLoginFlow(
 
                     OutlinedTextField(
                         value = codeInput,
-                        onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) codeInput = it },
+                        onValueChange = {
+                            if (it.length <= 8 && it.all(Char::isDigit)) {
+                                codeInput = it
+                                if (lastError != null) viewModel.clearTelegramError()
+                            }
+                        },
                         label = { Text("Login code") },
                         placeholder = { Text("12345") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -601,13 +742,38 @@ fun TelegramPhoneLoginFlow(
                             .height(56.dp)
                             .testTag("telegram_verify_code_button")
                     ) {
-                        Text("Verify code", style = MaterialTheme.typography.titleMedium)
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Text(
+                            text = if (isBusy) "Verifying…" else "Verify code",
+                            style = MaterialTheme.typography.titleMedium
+                        )
                     }
 
                     Spacer(Modifier.height(8.dp))
 
-                    TextButton(onClick = { viewModel.resendCode() }) {
+                    TextButton(
+                        onClick = { viewModel.resendCode() },
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("telegram_resend_code_button")
+                    ) {
                         Text("Resend code", color = TelegramBlue)
+                    }
+
+                    if (!lastError.isNullOrBlank()) {
+                        Spacer(Modifier.height(14.dp))
+                        InfoBannerCard(
+                            icon = Icons.Default.ErrorOutline,
+                            title = "Verification Failed",
+                            message = lastError.orEmpty(),
+                            accent = StatusDanger
+                        )
                     }
                 }
             }
@@ -656,7 +822,10 @@ fun TelegramPhoneLoginFlow(
 
                     OutlinedTextField(
                         value = passwordInput,
-                        onValueChange = { passwordInput = it },
+                        onValueChange = {
+                            passwordInput = it
+                            if (lastError != null) viewModel.clearTelegramError()
+                        },
                         label = { Text("Cloud password") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
@@ -677,7 +846,28 @@ fun TelegramPhoneLoginFlow(
                             .height(56.dp)
                             .testTag("telegram_verify_password_button")
                     ) {
-                        Text("Unlock session", style = MaterialTheme.typography.titleMedium)
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Text(
+                            text = if (isBusy) "Unlocking…" else "Unlock session",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+
+                    if (!lastError.isNullOrBlank()) {
+                        Spacer(Modifier.height(14.dp))
+                        InfoBannerCard(
+                            icon = Icons.Default.ErrorOutline,
+                            title = "Password Error",
+                            message = lastError.orEmpty(),
+                            accent = StatusDanger
+                        )
                     }
                 }
             }

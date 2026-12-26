@@ -5,7 +5,11 @@ sealed interface TelegramAuthState {
     data class MissingCredentials(val message: String) : TelegramAuthState
     data class NativeLibraryUnavailable(val reason: String) : TelegramAuthState
     data object WaitingForPhone : TelegramAuthState
-    data class WaitingForCode(val phoneNumber: String, val codeLength: Int = 5) : TelegramAuthState
+    data class WaitingForCode(
+        val phoneNumber: String,
+        val codeLength: Int = 5,
+        val deliveryDescription: String = "your Telegram app"
+    ) : TelegramAuthState
     data class WaitingForPassword(val passwordHint: String) : TelegramAuthState
     data class Ready(
         val userId: Long = 0L,

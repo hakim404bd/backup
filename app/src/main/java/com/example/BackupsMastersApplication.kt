@@ -19,9 +19,11 @@ class BackupsMastersApplication : Application() {
         container = AppContainer(this)
         container.transferManager.startMonitoringNetwork()
         appScope.launch {
+            container.telegramGateway.start()
+        }
+        appScope.launch {
             container.repository.ensureDefaultFolders()
             container.vaultManager.refreshLockState()
-            container.telegramGateway.start()
             container.transferManager.recoverAfterProcessDeath()
             val settings = container.repository.settings.currentSettings()
             container.autoBackupEngine.syncSchedule(settings)

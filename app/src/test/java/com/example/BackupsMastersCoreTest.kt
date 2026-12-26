@@ -134,4 +134,24 @@ class BackupsMastersCoreTest {
         assertFalse(redacted.contains("8801712345678"))
         assertFalse(redacted.contains("ABCD-EFGH-IJKL-MNOP"))
     }
+
+    @Test
+    fun `TelegramConfigProvider validates build-time credentials and rejects placeholders`() {
+        val validHex = "0123456789abcdef0123456789abcdef"
+        val valid = com.example.telegram.TelegramConfigProvider.checkCredentials("\"12345678\"", "\"$validHex\"")
+        assertTrue(valid is com.example.telegram.TelegramConfigCheckResult.Valid)
+        val creds = (valid as com.example.telegram.TelegramConfigCheckResult.Valid).credentials
+        assertEquals(12345678, creds.apiId)
+        assertFalse(creds.toString().contains(validHex))
+        assertTrue(creds.toString().contains("[REDACTED]"))
+
+        val placeholder = com.example.telegram.TelegramConfigProvider.checkCredentials(
+            "YOUR_TELEGRAM_API_ID",
+            "YOUR_TELEGRAM_API_HASH"
+        )
+        assertTrue(placeholder is com.example.telegram.TelegramConfigCheckResult.Invalid)
+
+        val badHash = com.example.telegram.TelegramConfigProvider.checkCredentials("12345678", "not-a-valid-hash")
+        assertTrue(badHash is com.example.telegram.TelegramConfigCheckResult.Invalid)
+    }
 }

@@ -13,13 +13,16 @@ import com.example.telegram.TelegramGateway
 import com.example.transfer.TransferManager
 import com.example.vault.VaultManager
 
-class AppContainer(context: Context) {
+class AppContainer(
+    context: Context,
+    telegramGatewayOverride: TelegramGateway? = null
+) {
     private val appContext = context.applicationContext
 
     val database: BackupsDatabase = BackupsDatabase.getInstance(appContext)
     val settingsDataStore: SettingsDataStore = SettingsDataStore(appContext)
     val repository: BackupsRepository = BackupsRepository(database, settingsDataStore)
-    val telegramGateway: TelegramGateway = TdLibTelegramGateway(appContext)
+    val telegramGateway: TelegramGateway = telegramGatewayOverride ?: TdLibTelegramGateway(appContext)
     val vaultManager: VaultManager = VaultManager(appContext, repository)
     val rootManager: RootManager = RootManager()
     val transferManager: TransferManager = TransferManager(appContext, repository, telegramGateway)
