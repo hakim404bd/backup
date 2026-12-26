@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">Backups Masters</string>
+    <string name="app_brand_display">BACKUPS MASTERS</string>
+    <string name="developer_credit">Developed by HAKIM404BD</string>
+    <string name="developer_name">HAKIM404BD</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_upload">Upload</string>
+    <string name="nav_activity">Activity</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Common -->
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_save">Save</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_close">Close</string>
+    <string name="action_back">Navigate back</string>
+    <string name="action_search">Search files</string>
+    <string name="action_share">Share</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_move">Move</string>
+    <string name="action_download">Download</string>
+    <string name="action_upload">Upload</string>
+    <string name="action_play">Play media</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+
+    <!-- Security & Warnings -->
+    <string name="telegram_channel_e2ee_notice">Note: A private Telegram channel is cloud-stored by Telegram and is not Secret Chat end-to-end encrypted. Use Private Vault for client-side AES-256-GCM encryption before upload.</string>
+    <string name="vault_recovery_warning">Android Keystore keys and Telegram sessions do not survive uninstall or factory reset. Export and safely store your Recovery Key—losing all recovery material makes encrypted Vault files permanently unrecoverable.</string>
+    <string name="apk_secret_extraction_warning">Security notice: Credentials embedded in a compiled APK via BuildConfig can potentially be extracted if the APK is decompiled. Keep this personal APK private and never distribute it publicly.</string>
+    <string name="root_safety_notice">Root Backup respects Android SELinux boundaries. System partitions, boot/modem images, and bootloader firmware are never automatically modified or restored. Uploaded APKs are never executed automatically.</string>
+</resources>

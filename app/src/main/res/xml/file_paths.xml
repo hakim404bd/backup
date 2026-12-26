@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="shared_downloads" path="downloads/" />
+    <cache-path name="media_cache" path="media_cache/" />
+    <files-path name="vault_exports" path="exports/" />
+</paths>

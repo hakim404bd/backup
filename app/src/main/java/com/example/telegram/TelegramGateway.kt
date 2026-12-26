@@ -1,0 +1,713 @@
+package com.example.telegram
+
+import android.content.Context
+import android.os.Build
+import com.example.BuildConfig
+import com.example.core.security.RedactingLogger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
+import org.drinkless.tdlib.Client
+import org.drinkless.tdlib.TdApi
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
+
+interface TelegramGateway {
+    val authState: StateFlow<TelegramAuthState>
+    val connectionStatus: StateFlow<TelegramConnectionStatus>
+    val fileProgressEvents: Flow<TelegramFileProgress>
+    val lastError: StateFlow<String?>
+
+    fun start()
+    suspend fun submitPhoneNumber(phoneNumber: String): Result<Unit>
+    suspend fun submitAuthCode(code: String): Result<Unit>
+    suspend fun submitPassword(password: String): Result<Unit>
+    suspend fun resendAuthCode(): Result<Unit>
+    suspend fun reconnect(): Result<Unit>
+    suspend fun logout(): Result<Unit>
+
+    suspend fun loadAvailableChannels(): Result<List<TelegramChannelInfo>>
+    suspend fun validateChannelAccess(chatId: Long): Result<TelegramChannelInfo>
+    suspend fun resolveChannelByInput(input: String): Result<TelegramChannelInfo>
+
+    suspend fun uploadDocument(
+        chatId: Long,
+        localFilePath: String,
+        caption: String,
+        onProgress: (uploadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ): Result<TelegramUploadedMessage>
+
+    suspend fun downloadFile(
+        fileId: Int,
+        remoteFileId: String?,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ): Result<String>
+
+    suspend fun cancelDownload(fileId: Int)
+    suspend fun deleteMessages(chatId: Long, messageIds: List<Long>): Result<Unit>
+    suspend fun fetchChannelMessages(chatId: Long, maxMessages: Int = 500): Result<List<TelegramChannelMessage>>
+    fun clearError()
+}
+
+/**
+ * Production Telegram MTProto implementation backed by official TDLib (org.drinkless.tdlib.Client).
+ * Strictly uses MTProto user sessions (never Bot API). Session files are isolated inside
+ * app-private filesDir/tdlib and excluded from Android Auto Backup and Git.
+ */
+class TdLibTelegramGateway(
+    private val context: Context
+) : TelegramGateway {
+
+    companion object {
+        private const val TAG = "TdLibGateway"
+        private const val REQUEST_TIMEOUT_MS = 45_000L
+        private const val UPLOAD_TIMEOUT_MS = 30 * 60_000L // 30 minutes for large files
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _authState = MutableStateFlow<TelegramAuthState>(TelegramAuthState.Initializing)
+    override val authState: StateFlow<TelegramAuthState> = _authState.asStateFlow()
+
+    private val _connectionStatus = MutableStateFlow(TelegramConnectionStatus.DISCONNECTED)
+    override val connectionStatus: StateFlow<TelegramConnectionStatus> = _connectionStatus.asStateFlow()
+
+    private val _fileProgressEvents = MutableSharedFlow<TelegramFileProgress>(extraBufferCapacity = 64)
+    override val fileProgressEvents: Flow<TelegramFileProgress> = _fileProgressEvents.asSharedFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    override val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    @Volatile
+    private var client: Client? = null
+
+    private var lastSubmittedPhone: String = ""
+
+    private val pendingSendCompletions = ConcurrentHashMap<Long, CompletableDeferred<Result<TdApi.Message>>>()
+    private val fileProgressCallbacks = ConcurrentHashMap<Int, (TelegramFileProgress) -> Unit>()
+    private val downloadCompletions = ConcurrentHashMap<Int, CompletableDeferred<Result<String>>>()
+
+    override fun start() {
+        if (client != null) return
+
+        val creds = TelegramConfigProvider.resolveCredentials()
+        if (creds == null) {
+            _authState.value = TelegramAuthState.MissingCredentials(
+                "Configure TELEGRAM_API_ID and TELEGRAM_API_HASH in the AI Studio Secrets panel or local .env file."
+            )
+            return
+        }
+
+        try {
+            Client.execute(TdApi.SetLogVerbosityLevel(1))
+        } catch (t: Throwable) {
+            RedactingLogger.e(TAG, "TDLib native library failed to initialize: ${t.message}", t)
+            _authState.value = TelegramAuthState.NativeLibraryUnavailable(
+                "TDLib native binary (libtdjni/libtdjson) could not be loaded on this runtime: ${t.message}"
+            )
+            return
+        }
+
+        try {
+            val tdClient = Client.create(
+                { obj -> handleUpdate(obj) },
+                { ex -> RedactingLogger.e(TAG, "TDLib update exception: ${ex.message}", ex) },
+                { ex -> RedactingLogger.e(TAG, "TDLib default exception: ${ex.message}", ex) }
+            )
+            client = tdClient
+            RedactingLogger.i(TAG, "TDLib client created successfully")
+        } catch (t: Throwable) {
+            RedactingLogger.e(TAG, "Failed to create TDLib client: ${t.message}", t)
+            _authState.value = TelegramAuthState.NativeLibraryUnavailable(
+                "Failed to instantiate TDLib client: ${t.message}"
+            )
+        }
+    }
+
+    private fun handleUpdate(obj: TdApi.Object) {
+        when (obj) {
+            is TdApi.UpdateAuthorizationState -> handleAuthorizationState(obj.authorizationState)
+            is TdApi.UpdateConnectionState -> handleConnectionState(obj.state)
+            is TdApi.UpdateFile -> handleFileUpdate(obj.file)
+            is TdApi.UpdateMessageSendSucceeded -> {
+                val deferred = pendingSendCompletions.remove(obj.oldMessageId)
+                deferred?.complete(Result.success(obj.message))
+            }
+            is TdApi.UpdateMessageSendFailed -> {
+                val deferred = pendingSendCompletions.remove(obj.oldMessageId)
+                val errText = formatTdError(obj.error.code, obj.error.message)
+                deferred?.complete(Result.failure(IllegalStateException(errText)))
+            }
+        }
+    }
+
+    private fun handleAuthorizationState(state: TdApi.AuthorizationState) {
+        when (state) {
+            is TdApi.AuthorizationStateWaitTdlibParameters -> {
+                scope.launch { sendTdlibParameters() }
+            }
+            is TdApi.AuthorizationStateWaitPhoneNumber -> {
+                _authState.value = TelegramAuthState.WaitingForPhone
+            }
+            is TdApi.AuthorizationStateWaitCode -> {
+                val codeLen = when (val t = state.codeInfo.type) {
+                    is TdApi.AuthenticationCodeTypeTelegramMessage -> t.length
+                    is TdApi.AuthenticationCodeTypeSms -> t.length
+                    else -> 5
+                }
+                _authState.value = TelegramAuthState.WaitingForCode(
+                    phoneNumber = state.codeInfo.phoneNumber.ifBlank { lastSubmittedPhone },
+                    codeLength = codeLen
+                )
+            }
+            is TdApi.AuthorizationStateWaitPassword -> {
+                _authState.value = TelegramAuthState.WaitingForPassword(
+                    passwordHint = state.passwordHint.orEmpty()
+                )
+            }
+            is TdApi.AuthorizationStateReady -> {
+                scope.launch { refreshCurrentUser() }
+            }
+            is TdApi.AuthorizationStateLoggingOut -> {
+                _authState.value = TelegramAuthState.LoggingOut
+            }
+            is TdApi.AuthorizationStateClosing -> {
+                _authState.value = TelegramAuthState.LoggingOut
+            }
+            is TdApi.AuthorizationStateClosed -> {
+                client = null
+                _connectionStatus.value = TelegramConnectionStatus.DISCONNECTED
+                _authState.value = TelegramAuthState.Closed
+            }
+            else -> {
+                RedactingLogger.d(TAG, "Unhandled TDLib auth state: ${state.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun handleConnectionState(state: TdApi.ConnectionState) {
+        _connectionStatus.value = when (state) {
+            is TdApi.ConnectionStateWaitingForNetwork -> TelegramConnectionStatus.WAITING_FOR_NETWORK
+            is TdApi.ConnectionStateConnectingToProxy -> TelegramConnectionStatus.CONNECTING_TO_PROXY
+            is TdApi.ConnectionStateConnecting -> TelegramConnectionStatus.CONNECTING
+            is TdApi.ConnectionStateUpdating -> TelegramConnectionStatus.UPDATING
+            is TdApi.ConnectionStateReady -> TelegramConnectionStatus.READY
+            else -> TelegramConnectionStatus.DISCONNECTED
+        }
+    }
+
+    private fun handleFileUpdate(file: TdApi.File) {
+        val progress = TelegramFileProgress(
+            fileId = file.id,
+            remoteId = file.remote?.id.orEmpty(),
+            localPath = file.local?.path.orEmpty(),
+            expectedSize = file.expectedSize.takeIf { it > 0L } ?: file.size,
+            uploadedSize = file.remote?.uploadedSize ?: 0L,
+            downloadedSize = file.local?.downloadedSize ?: 0L,
+            isUploadingActive = file.remote?.isUploadingActive == true,
+            isUploadingCompleted = file.remote?.isUploadingCompleted == true,
+            isDownloadingActive = file.local?.isDownloadingActive == true,
+            isDownloadingCompleted = file.local?.isDownloadingCompleted == true
+        )
+        _fileProgressEvents.tryEmit(progress)
+        fileProgressCallbacks[file.id]?.invoke(progress)
+
+        if (progress.isDownloadingCompleted && progress.localPath.isNotBlank()) {
+            downloadCompletions.remove(file.id)?.complete(Result.success(progress.localPath))
+        }
+    }
+
+    private suspend fun sendTdlibParameters() {
+        val creds = TelegramConfigProvider.resolveCredentials()
+        if (creds == null) {
+            _authState.value = TelegramAuthState.MissingCredentials("Missing Telegram API credentials")
+            return
+        }
+
+        val tdRoot = File(context.filesDir, "tdlib_private")
+        val dbDir = File(tdRoot, "db").apply { mkdirs() }
+        val filesDir = File(tdRoot, "files").apply { mkdirs() }
+
+        val params = TdApi.SetTdlibParameters().apply {
+            useTestDc = false
+            databaseDirectory = dbDir.absolutePath
+            filesDirectory = filesDir.absolutePath
+            databaseEncryptionKey = ByteArray(0)
+            useFileDatabase = true
+            useChatInfoDatabase = true
+            useMessageDatabase = true
+            useSecretChats = false
+            apiId = creds.apiId
+            apiHash = creds.apiHash
+            systemLanguageCode = "en"
+            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+            systemVersion = "Android ${Build.VERSION.RELEASE}"
+            applicationVersion = BuildConfig.VERSION_NAME
+        }
+
+        val result = sendRequest(params)
+        result.onFailure { err ->
+            _lastError.value = err.message
+            _authState.value = TelegramAuthState.Error(err.message ?: "Failed to initialize TDLib parameters")
+        }
+    }
+
+    private suspend fun refreshCurrentUser() {
+        val meResult = sendRequest(TdApi.GetMe())
+        meResult.onSuccess { obj ->
+            val user = obj as? TdApi.User
+            if (user != null) {
+                val name = listOf(user.firstName, user.lastName).filter { it.isNotBlank() }.joinToString(" ")
+                val handle = user.usernames?.editableUsername.orEmpty()
+                val phone = user.phoneNumber.orEmpty()
+                val masked = if (phone.length > 4) "••••${phone.takeLast(4)}" else "Verified"
+                _authState.value = TelegramAuthState.Ready(
+                    userId = user.id,
+                    displayName = name.ifBlank { "Telegram Owner" },
+                    username = handle,
+                    phoneMasked = masked
+                )
+            } else {
+                _authState.value = TelegramAuthState.Ready()
+            }
+        }.onFailure {
+            _authState.value = TelegramAuthState.Ready()
+        }
+    }
+
+    override suspend fun submitPhoneNumber(phoneNumber: String): Result<Unit> {
+        val cleaned = phoneNumber.trim()
+        if (cleaned.length < 7) {
+            return Result.failure(IllegalArgumentException("Enter a valid phone number including country code (e.g., +880...)."))
+        }
+        lastSubmittedPhone = cleaned
+        val settings = TdApi.PhoneNumberAuthenticationSettings().apply {
+            allowFlashCall = false
+            allowMissedCall = false
+            isCurrentPhoneNumber = false
+            allowSmsRetrieverApi = false
+        }
+        return sendRequest(TdApi.SetAuthenticationPhoneNumber(cleaned, settings))
+            .map { Unit }
+            .onFailure { _lastError.value = it.message }
+    }
+
+    override suspend fun submitAuthCode(code: String): Result<Unit> {
+        val cleaned = code.trim()
+        if (cleaned.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Verification code cannot be empty."))
+        }
+        return sendRequest(TdApi.CheckAuthenticationCode(cleaned))
+            .map { Unit }
+            .onFailure { _lastError.value = it.message }
+    }
+
+    override suspend fun submitPassword(password: String): Result<Unit> {
+        if (password.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Two-step verification password cannot be empty."))
+        }
+        return sendRequest(TdApi.CheckAuthenticationPassword(password))
+            .map { Unit }
+            .onFailure { _lastError.value = it.message }
+    }
+
+    override suspend fun resendAuthCode(): Result<Unit> {
+        return sendRequest(TdApi.ResendAuthenticationCode())
+            .map { Unit }
+            .onFailure { _lastError.value = it.message }
+    }
+
+    override suspend fun reconnect(): Result<Unit> {
+        if (client == null) {
+            start()
+            return Result.success(Unit)
+        }
+        return sendRequest(TdApi.SetNetworkType(TdApi.NetworkTypeWiFi()))
+            .map { Unit }
+            .onFailure { _lastError.value = it.message }
+    }
+
+    override suspend fun logout(): Result<Unit> {
+        return sendRequest(TdApi.LogOut())
+            .map { Unit }
+            .onFailure { _lastError.value = it.message }
+    }
+
+    override suspend fun loadAvailableChannels(): Result<List<TelegramChannelInfo>> {
+        val chatsRes = sendRequest(TdApi.GetChats(TdApi.ChatListMain(), 100))
+        val chats = (chatsRes.getOrElse { return Result.failure(it) } as? TdApi.Chats)
+            ?: return Result.success(emptyList())
+
+        val results = mutableListOf<TelegramChannelInfo>()
+        for (chatId in chats.chatIds) {
+            val chatObj = sendRequest(TdApi.GetChat(chatId)).getOrNull() as? TdApi.Chat ?: continue
+            val type = chatObj.type
+            if (type is TdApi.ChatTypeSupergroup && type.isChannel) {
+                val sg = sendRequest(TdApi.GetSupergroup(type.supergroupId)).getOrNull() as? TdApi.Supergroup
+                val username = sg?.usernames?.editableUsername.orEmpty()
+                val canPost = chatObj.permissions?.canSendDocuments == true ||
+                    sg?.status is TdApi.ChatMemberStatusCreator ||
+                    (sg?.status as? TdApi.ChatMemberStatusAdministrator)?.rights?.canPostMessages == true
+                results.add(
+                    TelegramChannelInfo(
+                        chatId = chatObj.id,
+                        title = chatObj.title,
+                        username = username,
+                        isPrivate = username.isBlank(),
+                        canPostMessages = canPost,
+                        memberCount = sg?.memberCount ?: 0
+                    )
+                )
+            }
+        }
+        return Result.success(results)
+    }
+
+    override suspend fun validateChannelAccess(chatId: Long): Result<TelegramChannelInfo> {
+        val chatObj = sendRequest(TdApi.GetChat(chatId))
+            .getOrElse { return Result.failure(it) } as? TdApi.Chat
+            ?: return Result.failure(IllegalStateException("Chat $chatId not found."))
+
+        val type = chatObj.type as? TdApi.ChatTypeSupergroup
+            ?: return Result.failure(IllegalArgumentException("Selected chat is not a Telegram channel."))
+        if (!type.isChannel) {
+            return Result.failure(IllegalArgumentException("Selected chat is a group, not a channel."))
+        }
+
+        val sg = sendRequest(TdApi.GetSupergroup(type.supergroupId)).getOrNull() as? TdApi.Supergroup
+        val username = sg?.usernames?.editableUsername.orEmpty()
+        val canPost = sg?.status is TdApi.ChatMemberStatusCreator ||
+            (sg?.status as? TdApi.ChatMemberStatusAdministrator)?.rights?.canPostMessages == true ||
+            chatObj.permissions?.canSendDocuments == true
+
+        if (!canPost) {
+            return Result.failure(
+                IllegalStateException("You do not have permission to post documents to '${chatObj.title}'. Make sure your account is the channel owner or an admin with post permissions.")
+            )
+        }
+
+        return Result.success(
+            TelegramChannelInfo(
+                chatId = chatObj.id,
+                title = chatObj.title,
+                username = username,
+                isPrivate = username.isBlank(),
+                canPostMessages = true,
+                memberCount = sg?.memberCount ?: 0
+            )
+        )
+    }
+
+    override suspend fun resolveChannelByInput(input: String): Result<TelegramChannelInfo> {
+        val trimmed = input.trim()
+        val numericId = trimmed.toLongOrNull()
+        if (numericId != null) {
+            return validateChannelAccess(numericId)
+        }
+        if (trimmed.startsWith("https://t.me/+") || trimmed.startsWith("t.me/+") || trimmed.contains("joinchat/")) {
+            val inviteInfo = sendRequest(TdApi.CheckChatInviteLink(trimmed))
+                .getOrElse { return Result.failure(it) } as? TdApi.ChatInviteLinkInfo
+                ?: return Result.failure(IllegalStateException("Invalid invite link."))
+            if (inviteInfo.chatId != 0L) {
+                return validateChannelAccess(inviteInfo.chatId)
+            }
+            return Result.failure(IllegalStateException("Join the private channel in Telegram first so TDLib can access it, then reconnect."))
+        }
+        val username = trimmed.removePrefix("@").removePrefix("https://t.me/").removePrefix("t.me/")
+        val chat = sendRequest(TdApi.SearchPublicChat(username))
+            .getOrElse { return Result.failure(it) } as? TdApi.Chat
+            ?: return Result.failure(IllegalStateException("Channel '$trimmed' was not found."))
+        return validateChannelAccess(chat.id)
+    }
+
+    override suspend fun uploadDocument(
+        chatId: Long,
+        localFilePath: String,
+        caption: String,
+        onProgress: (uploadedBytes: Long, totalBytes: Long) -> Unit
+    ): Result<TelegramUploadedMessage> {
+        val file = File(localFilePath)
+        if (!file.exists() || !file.canRead()) {
+            return Result.failure(IllegalArgumentException("Source file does not exist or is unreadable."))
+        }
+        val totalBytes = file.length()
+        if (totalBytes <= 0L) {
+            return Result.failure(IllegalArgumentException("Cannot upload an empty (0 byte) file to Telegram."))
+        }
+        // Standard Telegram MTProto limit is 2 GB (4 GB for Telegram Premium)
+        val maxLimit = 4L * 1024L * 1024L * 1024L
+        if (totalBytes > maxLimit) {
+            return Result.failure(IllegalArgumentException("File exceeds Telegram's 4 GB maximum file size limit."))
+        }
+
+        val inputDoc = TdApi.InputMessageDocument().apply {
+            document = TdApi.InputDocument(
+                TdApi.InputFileLocal(localFilePath),
+                null,
+                true
+            )
+            this.caption = TdApi.FormattedText(caption, emptyArray())
+        }
+
+        val sendReq = TdApi.SendMessage().apply {
+            this.chatId = chatId
+            topicId = null
+            replyTo = null
+            options = TdApi.MessageSendOptions().apply {
+                disableNotification = true
+                fromBackground = true
+            }
+            replyMarkup = null
+            inputMessageContent = inputDoc
+        }
+
+        val tempMsgObj = sendRequest(sendReq).getOrElse { return Result.failure(it) } as? TdApi.Message
+            ?: return Result.failure(IllegalStateException("Unexpected TDLib SendMessage response"))
+
+        val tempMsgId = tempMsgObj.id
+        val docFileId = extractDocumentFileId(tempMsgObj)
+        val completion = CompletableDeferred<Result<TdApi.Message>>()
+        pendingSendCompletions[tempMsgId] = completion
+
+        if (docFileId != 0) {
+            fileProgressCallbacks[docFileId] = { progress ->
+                val expected = progress.expectedSize.takeIf { it > 0L } ?: totalBytes
+                onProgress(progress.uploadedSize.coerceAtMost(expected), expected)
+            }
+        }
+
+        return try {
+            val finalMsgResult = withTimeout(UPLOAD_TIMEOUT_MS) { completion.await() }
+            finalMsgResult.map { finalMsg ->
+                val finalDoc = extractDocumentInfo(finalMsg)
+                onProgress(totalBytes, totalBytes)
+                TelegramUploadedMessage(
+                    chatId = finalMsg.chatId,
+                    messageId = finalMsg.id,
+                    fileId = finalDoc?.fileId ?: docFileId,
+                    remoteFileId = finalDoc?.remoteId.orEmpty()
+                )
+            }
+        } catch (_: TimeoutCancellationException) {
+            Result.failure(IllegalStateException("Upload timed out waiting for Telegram confirmation."))
+        } finally {
+            pendingSendCompletions.remove(tempMsgId)
+            if (docFileId != 0) fileProgressCallbacks.remove(docFileId)
+        }
+    }
+
+    override suspend fun downloadFile(
+        fileId: Int,
+        remoteFileId: String?,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): Result<String> {
+        var resolvedFileId = fileId
+        if (resolvedFileId <= 0 && !remoteFileId.isNullOrBlank()) {
+            val remoteObj = sendRequest(TdApi.GetRemoteFile(remoteFileId, TdApi.FileTypeDocument()))
+                .getOrElse { return Result.failure(it) } as? TdApi.File
+                ?: return Result.failure(IllegalStateException("Could not resolve remote Telegram file reference."))
+            resolvedFileId = remoteObj.id
+        }
+        if (resolvedFileId <= 0) {
+            return Result.failure(IllegalArgumentException("Missing valid Telegram file reference."))
+        }
+
+        val existingObj = sendRequest(TdApi.GetFile(resolvedFileId)).getOrNull() as? TdApi.File
+        if (existingObj?.local?.isDownloadingCompleted == true && existingObj.local.path.isNotBlank()) {
+            val existingFile = File(existingObj.local.path)
+            if (existingFile.exists()) {
+                val size = existingObj.expectedSize.takeIf { it > 0L } ?: existingFile.length()
+                onProgress(size, size)
+                return Result.success(existingObj.local.path)
+            }
+        }
+
+        val deferred = CompletableDeferred<Result<String>>()
+        downloadCompletions[resolvedFileId] = deferred
+        fileProgressCallbacks[resolvedFileId] = { progress ->
+            val total = progress.expectedSize.coerceAtLeast(1L)
+            onProgress(progress.downloadedSize.coerceAtMost(total), total)
+        }
+
+        val startRes = sendRequest(TdApi.DownloadFile(resolvedFileId, 16, 0L, 0L, false))
+        if (startRes.isFailure) {
+            downloadCompletions.remove(resolvedFileId)
+            fileProgressCallbacks.remove(resolvedFileId)
+            return Result.failure(startRes.exceptionOrNull() ?: IllegalStateException("Download failed"))
+        }
+
+        return try {
+            withTimeout(UPLOAD_TIMEOUT_MS) { deferred.await() }
+        } catch (_: TimeoutCancellationException) {
+            Result.failure(IllegalStateException("Download timed out."))
+        } finally {
+            downloadCompletions.remove(resolvedFileId)
+            fileProgressCallbacks.remove(resolvedFileId)
+        }
+    }
+
+    override suspend fun cancelDownload(fileId: Int) {
+        if (fileId <= 0) return
+        sendRequest(TdApi.CancelDownloadFile(fileId, false))
+        downloadCompletions.remove(fileId)?.complete(Result.failure(IllegalStateException("Download cancelled")))
+        fileProgressCallbacks.remove(fileId)
+    }
+
+    override suspend fun deleteMessages(chatId: Long, messageIds: List<Long>): Result<Unit> {
+        if (messageIds.isEmpty()) return Result.success(Unit)
+        return sendRequest(TdApi.DeleteMessages(chatId, messageIds.toLongArray(), true))
+            .map { Unit }
+    }
+
+    override suspend fun fetchChannelMessages(chatId: Long, maxMessages: Int): Result<List<TelegramChannelMessage>> {
+        val collected = mutableListOf<TelegramChannelMessage>()
+        var fromMessageId = 0L
+        val pageSize = 50
+
+        while (collected.size < maxMessages) {
+            val req = TdApi.GetChatHistory(chatId, fromMessageId, 0, pageSize, false)
+            val messagesObj = sendRequest(req).getOrElse { return Result.failure(it) } as? TdApi.Messages
+                ?: break
+            val batch = messagesObj.messages
+            if (batch.isEmpty()) break
+
+            for (msg in batch) {
+                fromMessageId = msg.id
+                val docInfo = extractDocumentInfo(msg) ?: continue
+                collected.add(
+                    TelegramChannelMessage(
+                        chatId = msg.chatId,
+                        messageId = msg.id,
+                        dateEpochSeconds = msg.date.toLong(),
+                        fileName = docInfo.fileName,
+                        mimeType = docInfo.mimeType,
+                        fileSize = docInfo.size,
+                        fileId = docInfo.fileId,
+                        remoteFileId = docInfo.remoteId,
+                        caption = docInfo.caption
+                    )
+                )
+            }
+            if (batch.size < pageSize) break
+        }
+        return Result.success(collected)
+    }
+
+    override fun clearError() {
+        _lastError.value = null
+    }
+
+    private suspend fun sendRequest(function: TdApi.Function<*>): Result<TdApi.Object> {
+        val activeClient = client
+            ?: return Result.failure(IllegalStateException("Telegram TDLib client is not running."))
+        return try {
+            withTimeout(REQUEST_TIMEOUT_MS) {
+                suspendCancellableCoroutine { cont ->
+                    activeClient.send(function) { result ->
+                        if (!cont.isActive) return@send
+                        if (result is TdApi.Error) {
+                            cont.resume(Result.failure(IllegalStateException(formatTdError(result.code, result.message))))
+                        } else {
+                            cont.resume(Result.success(result))
+                        }
+                    }
+                }
+            }
+        } catch (_: TimeoutCancellationException) {
+            Result.failure(IllegalStateException("Telegram request timed out. Check your internet connection."))
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    private fun formatTdError(code: Int, message: String): String {
+        return when {
+            code == 429 || message.contains("FLOOD_WAIT", ignoreCase = true) ->
+                "Telegram rate limit reached ($message). Wait before retrying."
+            message.contains("PHONE_NUMBER_INVALID", ignoreCase = true) ->
+                "Invalid phone number format. Include your country code (e.g. +880...)."
+            message.contains("PHONE_CODE_INVALID", ignoreCase = true) ->
+                "Incorrect verification code. Please double-check and try again."
+            message.contains("PHONE_CODE_EXPIRED", ignoreCase = true) ->
+                "Verification code expired. Request a new code."
+            message.contains("PASSWORD_HASH_INVALID", ignoreCase = true) ->
+                "Incorrect two-step verification password."
+            message.contains("SESSION_EXPIRED", ignoreCase = true) || code == 401 ->
+                "Telegram session expired or revoked. Please sign in again."
+            else -> "Telegram error ($code): $message"
+        }
+    }
+
+    private data class ExtractedDoc(
+        val fileId: Int,
+        val remoteId: String,
+        val fileName: String,
+        val mimeType: String,
+        val size: Long,
+        val caption: String
+    )
+
+    private fun extractDocumentFileId(msg: TdApi.Message): Int = extractDocumentInfo(msg)?.fileId ?: 0
+
+    private fun extractDocumentInfo(msg: TdApi.Message): ExtractedDoc? {
+        return when (val content = msg.content) {
+            is TdApi.MessageDocument -> {
+                val doc = content.document
+                ExtractedDoc(
+                    fileId = doc.document.id,
+                    remoteId = doc.document.remote?.id.orEmpty(),
+                    fileName = doc.fileName.ifBlank { "file_${msg.id}" },
+                    mimeType = doc.mimeType.ifBlank { "application/octet-stream" },
+                    size = doc.document.expectedSize.takeIf { it > 0L } ?: doc.document.size,
+                    caption = content.caption?.text.orEmpty()
+                )
+            }
+            is TdApi.MessageVideo -> {
+                val video = content.video
+                ExtractedDoc(
+                    fileId = video.video.id,
+                    remoteId = video.video.remote?.id.orEmpty(),
+                    fileName = video.fileName.ifBlank { "video_${msg.id}.mp4" },
+                    mimeType = video.mimeType.ifBlank { "video/mp4" },
+                    size = video.video.expectedSize.takeIf { it > 0L } ?: video.video.size,
+                    caption = content.caption?.text.orEmpty()
+                )
+            }
+            is TdApi.MessageAudio -> {
+                val audio = content.audio
+                ExtractedDoc(
+                    fileId = audio.audio.id,
+                    remoteId = audio.audio.remote?.id.orEmpty(),
+                    fileName = audio.fileName.ifBlank { "audio_${msg.id}.mp3" },
+                    mimeType = audio.mimeType.ifBlank { "audio/mpeg" },
+                    size = audio.audio.expectedSize.takeIf { it > 0L } ?: audio.audio.size,
+                    caption = content.caption?.text.orEmpty()
+                )
+            }
+            is TdApi.MessagePhoto -> {
+                val largest = content.photo.sizes.maxByOrNull { it.photo.expectedSize } ?: return null
+                ExtractedDoc(
+                    fileId = largest.photo.id,
+                    remoteId = largest.photo.remote?.id.orEmpty(),
+                    fileName = "photo_${msg.id}.jpg",
+                    mimeType = "image/jpeg",
+                    size = largest.photo.expectedSize.takeIf { it > 0L } ?: largest.photo.size,
+                    caption = content.caption?.text.orEmpty()
+                )
+            }
+            else -> null
+        }
+    }
+}

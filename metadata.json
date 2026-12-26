@@ -1,0 +1,6 @@
+{
+  "name": "Backups Masters",
+  "description": "Private personal Telegram MTProto cloud backup manager, encrypted AES-256-GCM Private Vault, WorkManager Auto Backup, Root Backup, and Media3 player by HAKIM404BD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
