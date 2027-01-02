@@ -104,8 +104,8 @@ jobs:
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH || vars.TELEGRAM_API_HASH || secrets.API_HASH || vars.API_HASH }}
         run: |
           set -euo pipefail
-          CLEAN_ID="$(printf '%s' "${TELEGRAM_API_ID:-}" | tr -d '[:space:]\"'\'')"
-          CLEAN_HASH="$(printf '%s' "${TELEGRAM_API_HASH:-}" | tr -d '[:space:]\"'\'')"
+          CLEAN_ID="$(printf '%s' "${TELEGRAM_API_ID:-}" | tr -d '[:space:]' | tr -d '"' | tr -d "'")"
+          CLEAN_HASH="$(printf '%s' "${TELEGRAM_API_HASH:-}" | tr -d '[:space:]' | tr -d '"' | tr -d "'")"
           # Auto-recover if API ID and API Hash were accidentally entered in swapped secret slots
           if [[ "$CLEAN_ID" =~ ^[0-9a-fA-F]{32}$ ]] && [[ "$CLEAN_HASH" =~ ^[0-9]+$ ]]; then
             TMP_VAL="$CLEAN_ID"
@@ -134,7 +134,11 @@ jobs:
           ./gradlew :app:generateDebugBuildConfig --rerun-tasks --no-build-cache --no-configuration-cache --no-daemon
           if [ "$SECRETS_CONFIGURED" = "true" ]; then
             BUILD_CFG="app/build/generated/source/buildConfig/debug/com/example/BuildConfig.java"
-            if grep -q "YOUR_TELEGRAM_API_ID\|YOUR_TELEGRAM_API_HASH" "$BUILD_CFG"; then
+            if [ ! -f "$BUILD_CFG" ]; then
+              echo "::error::Expected generated BuildConfig file not found: ${BUILD_CFG}"
+              exit 1
+            fi
+            if grep -qE "YOUR_TELEGRAM_API_ID|YOUR_TELEGRAM_API_HASH" "$BUILD_CFG"; then
               echo "::error::BuildConfig.java still contains placeholder Telegram credentials despite GitHub Secrets being set!"
               exit 1
             fi
