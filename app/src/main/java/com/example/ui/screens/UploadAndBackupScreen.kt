@@ -58,11 +58,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +94,7 @@ import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.TelegramBlue
 import com.example.ui.theme.TelegramBlueSoft
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -803,7 +806,19 @@ fun UploadAndBackupScreen(
 
     // Upload Source Chooser Bottom Sheet
     if (showUploadSheet) {
-        ModalBottomSheet(onDismissRequest = { showUploadSheet = false }) {
+        val uploadSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sheetScope = rememberCoroutineScope()
+        val dismissUploadThen: (() -> Unit) -> Unit = { afterDismiss ->
+            sheetScope.launch {
+                runCatching { uploadSheetState.hide() }
+                showUploadSheet = false
+                afterDismiss()
+            }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showUploadSheet = false },
+            sheetState = uploadSheetState
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -818,8 +833,9 @@ fun UploadAndBackupScreen(
                 )
                 Button(
                     onClick = {
-                        showUploadSheet = false
-                        mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                        dismissUploadThen {
+                            mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                        }
                     },
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
@@ -832,8 +848,9 @@ fun UploadAndBackupScreen(
                 }
                 OutlinedButton(
                     onClick = {
-                        showUploadSheet = false
-                        documentPicker.launch(arrayOf("*/*"))
+                        dismissUploadThen {
+                            documentPicker.launch(arrayOf("*/*"))
+                        }
                     },
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier

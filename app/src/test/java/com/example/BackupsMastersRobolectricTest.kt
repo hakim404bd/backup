@@ -197,8 +197,40 @@ class BackupsMastersRobolectricTest {
         assertEquals("+8801712345678", com.example.ui.screens.formatFullPhoneNumber("+880", "01712345678"))
         assertEquals("+8801712345678", com.example.ui.screens.formatFullPhoneNumber("+880", "8801712345678"))
         assertEquals("+8801712345678", com.example.ui.screens.formatFullPhoneNumber("+880", "+880 1712-345678"))
+        assertEquals("+971589391569", com.example.ui.screens.formatFullPhoneNumber("+971", "0589391569"))
         assertEquals("54321", com.example.ui.screens.extractOtpDigits("Login code: 54321. Do not give this code to anyone.", 5))
         assertEquals("54321", com.example.ui.screens.extractOtpDigits("54-321", 5))
+    }
+
+    @Test
+    fun `auto country detection resolves network, SIM, timezone, and locale cleanly`() {
+        val aeIdx = com.example.ui.screens.resolveCountryIndexFromHints("ae", "bd", "Asia/Dhaka", "US")
+        assertEquals("+971", com.example.ui.screens.countryDialOptions[aeIdx].dialCode)
+
+        val bdIdx = com.example.ui.screens.resolveCountryIndexFromHints("", "bd", "UTC", "US")
+        assertEquals("+880", com.example.ui.screens.countryDialOptions[bdIdx].dialCode)
+
+        val saIdx = com.example.ui.screens.resolveCountryIndexFromHints("", "", "Asia/Riyadh", "US")
+        assertEquals("+966", com.example.ui.screens.countryDialOptions[saIdx].dialCode)
+
+        val inIdx = com.example.ui.screens.resolveCountryIndexFromHints("", "", "UTC", "IN")
+        assertEquals("+91", com.example.ui.screens.countryDialOptions[inIdx].dialCode)
+    }
+
+    @Test
+    fun `TelegramConfigProvider recovers swapped credentials and persists runtime fallback`() {
+        val sampleHash = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        val swapped = com.example.telegram.TelegramConfigProvider.validatePair(sampleHash, "12345678")
+        assertTrue(swapped is com.example.telegram.TelegramConfigCheckResult.Valid)
+        val creds = (swapped as com.example.telegram.TelegramConfigCheckResult.Valid).credentials
+        assertEquals(12345678, creds.apiId)
+        assertEquals(sampleHash, creds.apiHash)
+
+        com.example.telegram.TelegramConfigProvider.saveRuntimeCredentials(context, "12345678", sampleHash)
+        com.example.telegram.TelegramConfigProvider.loadRuntimeOverrides(context)
+        val fallback = com.example.telegram.TelegramConfigProvider.checkCredentials("YOUR_TELEGRAM_API_ID", "YOUR_TELEGRAM_API_HASH")
+        assertTrue(fallback is com.example.telegram.TelegramConfigCheckResult.Valid)
+        com.example.telegram.TelegramConfigProvider.clearRuntimeCredentials(context)
     }
 
     @Test
@@ -223,9 +255,9 @@ class BackupsMastersRobolectricTest {
             .performScrollTo()
             .assertIsDisplayed()
 
-        // Step 1 -> Step 2
+        // Step 1 -> Step 2 (pinned bottom CTA is directly visible without scrolling)
         composeRule.onNodeWithTag("telegram_welcome_connect_button")
-            .performScrollTo()
+            .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
 
@@ -237,14 +269,14 @@ class BackupsMastersRobolectricTest {
             .performScrollTo()
             .assertIsDisplayed()
         composeRule.onNodeWithTag("telegram_send_code_button")
-            .performScrollTo()
+            .assertIsDisplayed()
             .assertIsNotEnabled()
 
         // Missing credentials must also keep Send Code DISABLED and show clear banner
         fakeGateway.emitAuthState(TelegramAuthState.MissingCredentials("Build secrets missing"))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("telegram_send_code_button")
-            .performScrollTo()
+            .assertIsDisplayed()
             .assertIsNotEnabled()
         composeRule.onNodeWithText("Telegram API Credentials Required")
             .performScrollTo()
@@ -257,20 +289,22 @@ class BackupsMastersRobolectricTest {
             .performScrollTo()
             .assertIsDisplayed()
         composeRule.onNodeWithTag("telegram_send_code_button")
-            .performScrollTo()
+            .assertIsDisplayed()
             .assertIsEnabled()
 
         // Submit phone -> transitions to OTP step
+        val expectedDial = com.example.ui.screens.countryDialOptions[
+            com.example.ui.screens.detectDefaultCountryIndex(context)
+        ].dialCode
         composeRule.onNodeWithTag("telegram_send_code_button")
-            .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
-        assertEquals("+8801712345678", fakeGateway.lastPhone)
+        assertEquals("${expectedDial}1712345678", fakeGateway.lastPhone)
         composeRule.onNodeWithTag("telegram_code_input")
             .performScrollTo()
             .assertIsDisplayed()
 
-        // Wrong 5-digit OTP auto-submits immediately and shows clear inline error (no Verify tap needed)
+        // Wrong 5-digit OTP auto-submits immediately, shows inline error, and auto-clears for retry
         composeRule.onNodeWithTag("telegram_code_input").performTextInput("00000")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Incorrect verification code. Please double-check and try again.")
@@ -279,19 +313,19 @@ class BackupsMastersRobolectricTest {
 
         // Pasting full Telegram OTP message extracts 5 digits and auto-submits straight into 2FA step!
         fakeGateway.acceptNextCode = true
-        composeRule.onNodeWithTag("telegram_code_input")
-            .performScrollTo()
-            .performTextClearance()
         composeRule.onNodeWithTag("telegram_code_input").performTextInput("Login code: 12345.")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("telegram_password_input")
             .performScrollTo()
             .assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_password_visibility_toggle")
+            .assertIsDisplayed()
+            .performClick()
 
         // Submit 2FA password -> Ready
         composeRule.onNodeWithTag("telegram_password_input").performTextInput("my-secret-2fa")
         composeRule.onNodeWithTag("telegram_verify_password_button")
-            .performScrollTo()
+            .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
         assertTrue(viewModel.telegramAuthState.value is TelegramAuthState.Ready)
@@ -311,7 +345,7 @@ class BackupsMastersRobolectricTest {
         }
 
         composeRule.onNodeWithTag("telegram_welcome_connect_button")
-            .performScrollTo()
+            .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
 
@@ -324,11 +358,68 @@ class BackupsMastersRobolectricTest {
         composeRule.onNodeWithTag("telegram_phone_inline_send_button").assertIsDisplayed()
 
         // Pressing keyboard Done / Enter submits the formatted phone number directly
+        val expectedDial = com.example.ui.screens.countryDialOptions[
+            com.example.ui.screens.detectDefaultCountryIndex(context)
+        ].dialCode
         composeRule.onNodeWithTag("telegram_phone_input").performImeAction()
         composeRule.waitForIdle()
 
-        assertEquals("+8801712345678", fakeGateway.lastPhone)
+        assertEquals("${expectedDial}1712345678", fakeGateway.lastPhone)
         composeRule.onNodeWithTag("telegram_code_input")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun `QR code sign-in renders matrix and switches cleanly back to phone and handles UnsupportedAuth`() {
+        val fakeGateway = AuthFlowTestGateway()
+        fakeGateway.emitAuthState(TelegramAuthState.WaitingForPhone)
+        val container = AppContainer(context, telegramGatewayOverride = fakeGateway)
+        val viewModel = MainViewModel(container)
+
+        composeRule.setContent {
+            BackupsMastersTheme(darkTheme = false) {
+                TelegramPhoneLoginFlow(viewModel = viewModel)
+            }
+        }
+
+        composeRule.onNodeWithTag("telegram_welcome_connect_button").performClick()
+        composeRule.waitForIdle()
+
+        // Switch to QR code login
+        composeRule.onNodeWithTag("telegram_use_qr_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("telegram_qr_code_canvas")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_qr_confirm_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+
+        // Return to phone sign-in
+        composeRule.onNodeWithTag("telegram_qr_use_phone_button")
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("telegram_phone_input")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Unsupported registration state shows clear message and returns to phone login
+        fakeGateway.emitAuthState(TelegramAuthState.UnsupportedAuth(isRegistration = true))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("No Telegram account yet")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_unsupported_change_number_button")
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("telegram_phone_input")
             .performScrollTo()
             .assertIsDisplayed()
     }
@@ -354,6 +445,24 @@ class BackupsMastersRobolectricTest {
             lastPhone = phoneNumber
             _lastError.value = null
             _authState.value = TelegramAuthState.WaitingForCode(phoneNumber, 5, "your Telegram app")
+            return Result.success(Unit)
+        }
+
+        override suspend fun requestQrCode(): Result<Unit> {
+            _lastError.value = null
+            _authState.value = TelegramAuthState.WaitingForQrConfirmation("tg://login?token=TEST_QR_TOKEN_12345")
+            return Result.success(Unit)
+        }
+
+        override suspend fun leaveQrCodeAndUsePhone(): Result<Unit> {
+            _lastError.value = null
+            _authState.value = TelegramAuthState.WaitingForPhone
+            return Result.success(Unit)
+        }
+
+        override suspend fun startOverAuth(): Result<Unit> {
+            _lastError.value = null
+            _authState.value = TelegramAuthState.WaitingForPhone
             return Result.success(Unit)
         }
 

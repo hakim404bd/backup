@@ -66,8 +66,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -79,10 +77,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,6 +107,7 @@ import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.TelegramBlue
 import com.example.ui.theme.TelegramBlueSoft
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -139,8 +140,10 @@ fun FilesManagerScreen(
     var sortOption by remember { mutableStateOf(FileSortOption.NEWEST) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
+    val coroutineScope = rememberCoroutineScope()
     var selectedFileIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var detailFile by remember { mutableStateOf<CloudFileEntity?>(null) }
+    var folderActionTarget by remember { mutableStateOf<FolderEntity?>(null) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<CloudFileEntity?>(null) }
     var moveTarget by remember { mutableStateOf<CloudFileEntity?>(null) }
@@ -291,37 +294,21 @@ fun FilesManagerScreen(
                 }
 
                 // Stark Black Circular Sort Button
-                Box {
-                    Surface(
-                        onClick = { sortMenuExpanded = true },
-                        shape = CircleShape,
-                        color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else InkBlack,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("files_sort_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Sort,
-                                contentDescription = "Sort files",
-                                tint = androidx.compose.ui.graphics.Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    DropdownMenu(
-                        expanded = sortMenuExpanded,
-                        onDismissRequest = { sortMenuExpanded = false }
-                    ) {
-                        FileSortOption.entries.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(option.label) },
-                                onClick = {
-                                    sortOption = option
-                                    sortMenuExpanded = false
-                                }
-                            )
-                        }
+                Surface(
+                    onClick = { sortMenuExpanded = true },
+                    shape = CircleShape,
+                    color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else InkBlack,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("files_sort_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Sort,
+                            contentDescription = "Sort files",
+                            tint = androidx.compose.ui.graphics.Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
 
@@ -471,9 +458,7 @@ fun FilesManagerScreen(
                         subtitle = "${dateFormatter.format(Date(folder.createdAt))} · $count file(s)",
                         isDark = isDark,
                         onClick = { selectedFolderId = folder.id },
-                        onDeleteCustom = if (!folder.isSystemFolder) {
-                            { viewModel.deleteFolder(folder.id) }
-                        } else null
+                        onOpenMenu = { folderActionTarget = folder }
                     )
                 }
 
@@ -509,8 +494,19 @@ fun FilesManagerScreen(
         val isPlayable = file.mimeType.startsWith("video/") || file.mimeType.startsWith("audio/") ||
             file.category in listOf("VIDEOS", "AUDIO", "MUSIC")
         val hasLocalCache = file.cachedLocalPath?.let { File(it).exists() } == true
+        val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val dismissDetailThen: (() -> Unit) -> Unit = { afterDismiss ->
+            coroutineScope.launch {
+                runCatching { detailSheetState.hide() }
+                detailFile = null
+                afterDismiss()
+            }
+        }
 
-        ModalBottomSheet(onDismissRequest = { detailFile = null }) {
+        ModalBottomSheet(
+            onDismissRequest = { detailFile = null },
+            sheetState = detailSheetState
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -554,10 +550,7 @@ fun FilesManagerScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
-                        onClick = {
-                            viewModel.enqueueDownload(file)
-                            detailFile = null
-                        },
+                        onClick = { dismissDetailThen { viewModel.enqueueDownload(file) } },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(16.dp)
                     ) {
@@ -567,10 +560,7 @@ fun FilesManagerScreen(
                     }
                     if (isPlayable) {
                         Button(
-                            onClick = {
-                                detailFile = null
-                                viewModel.playCloudMedia(file, onOpenPlayer)
-                            },
+                            onClick = { dismissDetailThen { viewModel.playCloudMedia(file, onOpenPlayer) } },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(16.dp)
                         ) {
@@ -583,10 +573,7 @@ fun FilesManagerScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
-                        onClick = {
-                            detailFile = null
-                            renameTarget = file
-                        },
+                        onClick = { dismissDetailThen { renameTarget = file } },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(16.dp)
                     ) {
@@ -595,10 +582,7 @@ fun FilesManagerScreen(
                         Text("Rename")
                     }
                     OutlinedButton(
-                        onClick = {
-                            detailFile = null
-                            moveTarget = file
-                        },
+                        onClick = { dismissDetailThen { moveTarget = file } },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(16.dp)
                     ) {
@@ -609,10 +593,12 @@ fun FilesManagerScreen(
                     if (hasLocalCache) {
                         OutlinedButton(
                             onClick = {
-                                val cachedFile = File(file.cachedLocalPath!!)
-                                val shareIntent = viewModel.mediaCacheManager.buildShareIntent(cachedFile, file.mimeType)
-                                context.startActivity(Intent.createChooser(shareIntent, "Share ${file.displayName}"))
-                                detailFile = null
+                                dismissDetailThen {
+                                    val cachedPath = file.cachedLocalPath ?: return@dismissDetailThen
+                                    val cachedFile = File(cachedPath)
+                                    val shareIntent = viewModel.mediaCacheManager.buildShareIntent(cachedFile, file.mimeType)
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share ${file.displayName}"))
+                                }
                             },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(16.dp)
@@ -626,10 +612,7 @@ fun FilesManagerScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
-                        onClick = {
-                            viewModel.toggleFavorite(file)
-                            detailFile = null
-                        },
+                        onClick = { dismissDetailThen { viewModel.toggleFavorite(file) } },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(16.dp)
                     ) {
@@ -639,11 +622,12 @@ fun FilesManagerScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            detailFile = null
-                            if (settings.confirmBeforeDeleting) {
-                                deleteConfirmTargets = listOf(file)
-                            } else {
-                                viewModel.deleteCloudFile(file)
+                            dismissDetailThen {
+                                if (settings.confirmBeforeDeleting) {
+                                    deleteConfirmTargets = listOf(file)
+                                } else {
+                                    viewModel.deleteCloudFile(file)
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f),
@@ -659,6 +643,104 @@ fun FilesManagerScreen(
                 Spacer(Modifier.height(18.dp))
             }
         }
+    }
+
+    // Hoisted Sort Chooser Dialog (avoids DropdownMenu PopupLayout teardown races)
+    if (sortMenuExpanded) {
+        AlertDialog(
+            onDismissRequest = { sortMenuExpanded = false },
+            title = { Text("Sort Files") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FileSortOption.entries.forEach { option ->
+                        val isSelected = option == sortOption
+                        Surface(
+                            onClick = {
+                                sortOption = option
+                                sortMenuExpanded = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { sortMenuExpanded = false }) { Text("Close") }
+            }
+        )
+    }
+
+    // Hoisted Folder Actions Dialog (avoids per-row DropdownMenu Popups inside LazyColumn)
+    folderActionTarget?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { folderActionTarget = null },
+            title = { Text(folder.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            folderActionTarget = null
+                            selectedFolderId = folder.id
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text("Open folder")
+                    }
+                    if (!folder.isSystemFolder) {
+                        OutlinedButton(
+                            onClick = {
+                                folderActionTarget = null
+                                viewModel.deleteFolder(folder.id)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusDanger),
+                            border = BorderStroke(1.dp, StatusDanger.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Text("Delete folder")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { folderActionTarget = null }) { Text("Cancel") }
+            }
+        )
     }
 
     // Create Folder Dialog
@@ -793,10 +875,8 @@ private fun FolderListCard(
     subtitle: String,
     isDark: Boolean,
     onClick: () -> Unit,
-    onDeleteCustom: (() -> Unit)?
+    onOpenMenu: () -> Unit
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
-
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -841,32 +921,12 @@ private fun FolderListCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Folder actions",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Open folder") },
-                        onClick = {
-                            menuExpanded = false
-                            onClick()
-                        }
-                    )
-                    if (onDeleteCustom != null) {
-                        DropdownMenuItem(
-                            text = { Text("Delete folder", color = StatusDanger) },
-                            onClick = {
-                                menuExpanded = false
-                                onDeleteCustom()
-                            }
-                        )
-                    }
-                }
+            IconButton(onClick = onOpenMenu) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "Folder actions",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

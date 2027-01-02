@@ -100,12 +100,19 @@ jobs:
         id: configure_secrets
         shell: bash
         env:
-          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID || vars.TELEGRAM_API_ID }}
-          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH || vars.TELEGRAM_API_HASH }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID || vars.TELEGRAM_API_ID || secrets.API_ID || vars.API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH || vars.TELEGRAM_API_HASH || secrets.API_HASH || vars.API_HASH }}
         run: |
           set -euo pipefail
-          CLEAN_ID="$(printf '%s' "${TELEGRAM_API_ID:-}" | tr -d '[:space:]')"
-          CLEAN_HASH="$(printf '%s' "${TELEGRAM_API_HASH:-}" | tr -d '[:space:]')"
+          CLEAN_ID="$(printf '%s' "${TELEGRAM_API_ID:-}" | tr -d '[:space:]\"'\'')"
+          CLEAN_HASH="$(printf '%s' "${TELEGRAM_API_HASH:-}" | tr -d '[:space:]\"'\'')"
+          # Auto-recover if API ID and API Hash were accidentally entered in swapped secret slots
+          if [[ "$CLEAN_ID" =~ ^[0-9a-fA-F]{32}$ ]] && [[ "$CLEAN_HASH" =~ ^[0-9]+$ ]]; then
+            TMP_VAL="$CLEAN_ID"
+            CLEAN_ID="$CLEAN_HASH"
+            CLEAN_HASH="$TMP_VAL"
+            echo "Detected swapped API ID / API Hash in secrets; normalized automatically."
+          fi
           if [ -n "$CLEAN_ID" ] && [ -n "$CLEAN_HASH" ]; then
             umask 077
             printf 'TELEGRAM_API_ID=%s\nTELEGRAM_API_HASH=%s\n' "$CLEAN_ID" "$CLEAN_HASH" > .env
@@ -113,7 +120,7 @@ jobs:
             echo "Injected build-time Telegram credentials from GitHub Actions Secrets into ephemeral .env (values redacted)."
           else
             echo "secrets_configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::GitHub Repository Secrets TELEGRAM_API_ID and/or TELEGRAM_API_HASH are not set. Add both in GitHub Settings -> Secrets and variables -> Actions."
+            echo "::warning::GitHub Repository Secrets TELEGRAM_API_ID and/or TELEGRAM_API_HASH are not set. Add both in GitHub Settings -> Secrets and variables -> Actions (or configure them inside the app on first launch)."
           fi
 
       - name: Build Android Debug APK
@@ -123,8 +130,8 @@ jobs:
           SECRETS_CONFIGURED: ${{ steps.configure_secrets.outputs.secrets_configured }}
         run: |
           set -euo pipefail
-          # Force fresh BuildConfig generation without stale configuration cache so .env secrets are always compiled in.
-          ./gradlew :app:generateDebugBuildConfig --rerun-tasks --no-configuration-cache --no-daemon
+          # Force fresh BuildConfig generation without configuration or build cache so .env secrets are always compiled in.
+          ./gradlew :app:generateDebugBuildConfig --rerun-tasks --no-build-cache --no-configuration-cache --no-daemon
           if [ "$SECRETS_CONFIGURED" = "true" ]; then
             BUILD_CFG="app/build/generated/source/buildConfig/debug/com/example/BuildConfig.java"
             if grep -q "YOUR_TELEGRAM_API_ID\|YOUR_TELEGRAM_API_HASH" "$BUILD_CFG"; then
@@ -133,7 +140,7 @@ jobs:
             fi
             echo "Verified BuildConfig.java contains injected build-time Telegram credentials (redacted)."
           fi
-          ./gradlew :app:assembleDebug --no-configuration-cache --stacktrace --no-daemon
+          ./gradlew :app:assembleDebug --no-build-cache --no-configuration-cache --stacktrace --no-daemon
 
       - name: Clean Up Ephemeral Build Secrets
         if: always()

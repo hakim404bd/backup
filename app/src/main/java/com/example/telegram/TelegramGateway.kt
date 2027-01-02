@@ -35,7 +35,12 @@ interface TelegramGateway {
 
     fun start()
     fun retryInitialization() = start()
+    fun updateCredentialsAndStart(apiId: String, apiHash: String): Result<Unit> = Result.success(Unit)
     suspend fun submitPhoneNumber(phoneNumber: String): Result<Unit>
+    suspend fun requestQrCode(): Result<Unit> =
+        Result.failure(UnsupportedOperationException("QR sign-in not supported"))
+    suspend fun leaveQrCodeAndUsePhone(): Result<Unit> = Result.success(Unit)
+    suspend fun startOverAuth(): Result<Unit> = logout()
     suspend fun submitAuthCode(code: String): Result<Unit>
     suspend fun submitPassword(password: String): Result<Unit>
     suspend fun resendAuthCode(): Result<Unit>
@@ -126,6 +131,7 @@ class TdLibTelegramGateway(
 
             _lastError.value = null
             tdlibParametersInFlight.set(false)
+            TelegramConfigProvider.loadRuntimeOverrides(context)
 
             val creds = when (val check = TelegramConfigProvider.checkCredentials()) {
                 is TelegramConfigCheckResult.Valid -> check.credentials
@@ -197,8 +203,10 @@ class TdLibTelegramGateway(
         val current = _authState.value
         if (current is TelegramAuthState.Ready ||
             current is TelegramAuthState.WaitingForPhone ||
+            current is TelegramAuthState.WaitingForQrConfirmation ||
             current is TelegramAuthState.WaitingForCode ||
-            current is TelegramAuthState.WaitingForPassword
+            current is TelegramAuthState.WaitingForPassword ||
+            current is TelegramAuthState.UnsupportedAuth
         ) {
             return
         }
@@ -209,6 +217,21 @@ class TdLibTelegramGateway(
             } else {
                 tdlibParametersInFlight.set(false)
                 requestCurrentAuthorizationState(activeClient)
+            }
+        }
+    }
+
+    override fun updateCredentialsAndStart(apiId: String, apiHash: String): Result<Unit> {
+        return when (val check = TelegramConfigProvider.saveRuntimeCredentials(context, apiId, apiHash)) {
+            is TelegramConfigCheckResult.Invalid -> {
+                _lastError.value = check.reason
+                Result.failure(IllegalArgumentException(check.reason))
+            }
+            is TelegramConfigCheckResult.Valid -> {
+                _lastError.value = null
+                _authState.value = TelegramAuthState.Initializing
+                scope.launch { start() }
+                Result.success(Unit)
             }
         }
     }
@@ -256,22 +279,64 @@ class TdLibTelegramGateway(
                 _lastError.value = null
                 _authState.value = TelegramAuthState.WaitingForPhone
             }
+            is TdApi.AuthorizationStateWaitOtherDeviceConfirmation -> {
+                _lastError.value = null
+                _authState.value = TelegramAuthState.WaitingForQrConfirmation(
+                    link = state.link.orEmpty()
+                )
+            }
             is TdApi.AuthorizationStateWaitCode -> {
-                val (codeLen, deliveryDesc) = when (val t = state.codeInfo.type) {
-                    is TdApi.AuthenticationCodeTypeTelegramMessage -> t.length to "your Telegram app"
-                    is TdApi.AuthenticationCodeTypeSms -> t.length to "SMS"
-                    is TdApi.AuthenticationCodeTypeCall -> t.length to "a Telegram phone call"
-                    is TdApi.AuthenticationCodeTypeFragment -> t.length to "Fragment"
-                    is TdApi.AuthenticationCodeTypeFirebaseAndroid -> t.length to "SMS verification"
-                    is TdApi.AuthenticationCodeTypeFlashCall -> 5 to "a flash call"
-                    is TdApi.AuthenticationCodeTypeMissedCall -> t.length to "a missed call"
-                    else -> 5 to "your Telegram app"
+                val phone = state.codeInfo.phoneNumber.ifBlank { lastSubmittedPhone }
+                val (codeLen, deliveryDesc, deliveryMsg) = when (val t = state.codeInfo.type) {
+                    is TdApi.AuthenticationCodeTypeTelegramMessage -> Triple(
+                        t.length,
+                        "your Telegram app",
+                        "We sent a code to your Telegram app. Check the chat from \"Telegram\" on any device you're signed in on."
+                    )
+                    is TdApi.AuthenticationCodeTypeSms -> Triple(
+                        t.length,
+                        "SMS",
+                        "We sent an SMS with a code to $phone."
+                    )
+                    is TdApi.AuthenticationCodeTypeFirebaseAndroid -> Triple(
+                        t.length,
+                        "SMS",
+                        "We sent an SMS with a code to $phone."
+                    )
+                    is TdApi.AuthenticationCodeTypeCall -> Triple(
+                        t.length,
+                        "a Telegram phone call",
+                        "You'll get a phone call at $phone that reads out the code."
+                    )
+                    is TdApi.AuthenticationCodeTypeMissedCall -> Triple(
+                        t.length,
+                        "a missed call",
+                        "You'll get a missed call. The code is the last digits of the number, after ${t.phoneNumberPrefix}."
+                    )
+                    is TdApi.AuthenticationCodeTypeFlashCall -> Triple(
+                        5,
+                        "a flash call",
+                        "You'll get a call that ends immediately. The code is in the number."
+                    )
+                    is TdApi.AuthenticationCodeTypeFragment -> Triple(
+                        t.length,
+                        "Fragment",
+                        "The code was sent to your anonymous number on Fragment."
+                    )
+                    else -> Triple(
+                        5,
+                        "your Telegram app",
+                        "We sent a code to your Telegram app. Check the chat from \"Telegram\" on any device you're signed in on."
+                    )
                 }
                 _lastError.value = null
                 _authState.value = TelegramAuthState.WaitingForCode(
-                    phoneNumber = state.codeInfo.phoneNumber.ifBlank { lastSubmittedPhone },
+                    phoneNumber = phone,
                     codeLength = codeLen.coerceAtLeast(4),
-                    deliveryDescription = deliveryDesc
+                    deliveryDescription = deliveryDesc,
+                    deliveryMessage = deliveryMsg,
+                    timeoutSeconds = state.codeInfo.timeout.coerceAtLeast(0),
+                    hasNextType = state.codeInfo.nextType != null
                 )
             }
             is TdApi.AuthorizationStateWaitPassword -> {
@@ -281,15 +346,13 @@ class TdLibTelegramGateway(
                 )
             }
             is TdApi.AuthorizationStateWaitRegistration -> {
-                val msg = "This phone number is not registered on Telegram. Register in the official Telegram app first, then sign in here."
-                _lastError.value = msg
-                _authState.value = TelegramAuthState.Error(msg)
+                _lastError.value = null
+                _authState.value = TelegramAuthState.UnsupportedAuth(isRegistration = true)
             }
             is TdApi.AuthorizationStateWaitEmailAddress,
             is TdApi.AuthorizationStateWaitEmailCode -> {
-                val msg = "Telegram requested email login verification for this account. Complete it in the official Telegram app, then retry."
-                _lastError.value = msg
-                _authState.value = TelegramAuthState.Error(msg)
+                _lastError.value = null
+                _authState.value = TelegramAuthState.UnsupportedAuth(isRegistration = false)
             }
             is TdApi.AuthorizationStateReady -> {
                 _lastError.value = null
@@ -443,6 +506,13 @@ class TdLibTelegramGateway(
             return Result.failure(IllegalArgumentException(err))
         }
 
+        // If TDLib is showing a QR code or unsupported state, reset back to WaitingForPhone first.
+        if (_authState.value is TelegramAuthState.WaitingForQrConfirmation ||
+            _authState.value is TelegramAuthState.UnsupportedAuth
+        ) {
+            leaveQrCodeAndUsePhone()
+        }
+
         // If TDLib is still starting up or closed/errored, nudge initialization and wait briefly
         // before reporting an error so pressing Enter right away works reliably.
         val currentState = _authState.value
@@ -483,6 +553,39 @@ class TdLibTelegramGateway(
             .onSuccess { requestCurrentAuthorizationState() }
             .onFailure { _lastError.value = it.message }
     }
+
+    override suspend fun requestQrCode(): Result<Unit> {
+        _lastError.value = null
+        val precheckError = validateClientReadyForAuth(allowCodeState = true)
+        if (precheckError != null) {
+            _lastError.value = precheckError
+            return Result.failure(IllegalStateException(precheckError))
+        }
+        return sendRequest(TdApi.RequestQrCodeAuthentication(longArrayOf()))
+            .map { Unit }
+            .onSuccess { requestCurrentAuthorizationState() }
+            .onFailure { _lastError.value = it.message }
+    }
+
+    override suspend fun leaveQrCodeAndUsePhone(): Result<Unit> {
+        _lastError.value = null
+        if (_authState.value is TelegramAuthState.WaitingForPhone) {
+            return Result.success(Unit)
+        }
+        restartAfterClose = true
+        val logOutRes = sendRequest(TdApi.LogOut()).map { Unit }
+        if (logOutRes.isFailure) {
+            restartAfterClose = false
+            _lastError.value = logOutRes.exceptionOrNull()?.message
+            return logOutRes
+        }
+        withTimeoutOrNull(15_000L) {
+            _authState.first { it is TelegramAuthState.WaitingForPhone }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun startOverAuth(): Result<Unit> = leaveQrCodeAndUsePhone()
 
     override suspend fun submitAuthCode(code: String): Result<Unit> {
         _lastError.value = null
@@ -569,7 +672,9 @@ class TdLibTelegramGateway(
             is TelegramAuthState.Closed -> "Telegram TDLib session is closed. Tap Retry Initialization to start it."
             is TelegramAuthState.Error -> st.message
             is TelegramAuthState.WaitingForPhone,
+            is TelegramAuthState.WaitingForQrConfirmation,
             is TelegramAuthState.WaitingForPassword,
+            is TelegramAuthState.UnsupportedAuth,
             is TelegramAuthState.Ready -> if (client == null) "Telegram TDLib client is initializing. Please retry." else null
             is TelegramAuthState.WaitingForCode -> if (allowCodeState && client != null) null else "Telegram TDLib client is not ready."
         }

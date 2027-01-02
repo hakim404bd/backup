@@ -164,11 +164,38 @@ class MainViewModel(
         telegramGateway.clearError()
     }
 
+    fun saveTelegramApiCredentials(apiId: String, apiHash: String) {
+        telegramGateway.updateCredentialsAndStart(apiId, apiHash)
+            .onSuccess { postMessage("Telegram API credentials saved. Initializing TDLib…") }
+            .onFailure { postMessage(it.message ?: "Invalid Telegram API credentials.") }
+    }
+
     fun submitPhone(phone: String) = viewModelScope.launch {
         _isBusy.value = true
         telegramGateway.submitPhoneNumber(phone)
             .onSuccess { postMessage("Verification code requested from Telegram.") }
             .onFailure { postMessage(it.message ?: "Phone submission failed.") }
+        _isBusy.value = false
+    }
+
+    fun requestQrCode() = viewModelScope.launch {
+        _isBusy.value = true
+        telegramGateway.requestQrCode()
+            .onFailure { postMessage(it.message ?: "Could not start QR code sign-in.") }
+        _isBusy.value = false
+    }
+
+    fun usePhoneFromQr() = viewModelScope.launch {
+        _isBusy.value = true
+        telegramGateway.leaveQrCodeAndUsePhone()
+            .onFailure { postMessage(it.message ?: "Could not switch back to phone login.") }
+        _isBusy.value = false
+    }
+
+    fun startOverTelegramAuth() = viewModelScope.launch {
+        _isBusy.value = true
+        telegramGateway.startOverAuth()
+            .onFailure { postMessage(it.message ?: "Could not restart Telegram sign-in.") }
         _isBusy.value = false
     }
 
